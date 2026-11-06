@@ -1,8 +1,11 @@
 <script lang='ts'>
   import type { WorkDetailsVm } from '@/lib/command'
+  import { get } from 'svelte/store'
   import Modal from '@/components/UI/Modal.svelte'
   import OtherInfomationSection from '@/components/Work/OtherInfomationSection.svelte'
   import PathEntries from '@/components/Work/PathEntries.svelte'
+  import { useCopyTextMutation } from '@/lib/data/queries/clipboard'
+  import { showErrorToast, showInfoToast } from '@/lib/toast'
 
   interface Props {
     isOpen: boolean
@@ -10,6 +13,20 @@
   }
 
   let { isOpen = $bindable(), workDetail }: Props = $props()
+  const copyWorkId = useCopyTextMutation()
+
+  async function handleCopyWorkId() {
+    if (get(copyWorkId).isPending)
+      return
+
+    try {
+      await get(copyWorkId).mutateAsync(workDetail.id)
+      showInfoToast('Work IDをコピーしました')
+    }
+    catch {
+      showErrorToast('Work IDをコピーできませんでした')
+    }
+  }
 </script>
 
 <Modal
@@ -21,7 +38,18 @@
   withFooter={false}
 >
   <div class='space-y-4'>
-    <OtherInfomationSection label='Work ID' value={workDetail.id} />
+    <OtherInfomationSection label='Work ID'>
+      <button
+        type='button'
+        aria-label='Work IDをコピー'
+        title='クリックしてWork IDをコピー'
+        class='cursor-pointer break-all rounded text-left hover:(text-text-link underline) focus-visible:(outline-2 outline-text-link outline)'
+        disabled={$copyWorkId.isPending}
+        onclick={handleCopyWorkId}
+      >
+        {workDetail.id}
+      </button>
+    </OtherInfomationSection>
     <OtherInfomationSection label='Title' value={workDetail.title} />
     <OtherInfomationSection label='ErogameScape ID' value={workDetail.erogamescapeId ?? 'EGS ID未連携'} />
     <OtherInfomationSection label='DMM/DLsite 購入履歴連携'>
