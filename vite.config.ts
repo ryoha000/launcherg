@@ -32,7 +32,9 @@ export default defineConfig(({
   server: {
     port: 1420,
     strictPort: true,
+    watch: { ignored: ['**/src-tauri/**', '**/browser-extension/**', '**/tmp/**', '**/release-artifacts/**'] },
   },
+  optimizeDeps: { entries: ['index.html'] },
   // to make use of `TAURI_DEBUG` and other env variables
   // https://tauri.studio/v1/api/config#buildconfig.beforedevcommand
   envPrefix: ['VITE_', 'TAURI_'],

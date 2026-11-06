@@ -3,6 +3,10 @@
 version: '3'
 
 tasks:
+  dev:
+    description: 画面の変更を自動反映するTauri開発版を起動
+    cmds:
+      - npm run tauri -- dev {{.CLI_ARGS}}
   check:tauri:ui:
     description: ゲーム追加・初回連携・インストール進捗と再試行の画面操作を検証
     cmds:
