@@ -43,7 +43,7 @@
         type='button'
         aria-label='Work IDをコピー'
         title='クリックしてWork IDをコピー'
-        class='cursor-pointer break-all rounded text-left hover:(text-text-link underline) focus-visible:(outline-2 outline-text-link outline)'
+        class='cursor-pointer appearance-none break-all border-0 rounded bg-transparent p-0 text-left text-text-secondary hover:underline focus-visible:(outline-2 outline-text-secondary outline-offset-2 outline)'
         disabled={$copyWorkId.isPending}
         onclick={handleCopyWorkId}
       >
