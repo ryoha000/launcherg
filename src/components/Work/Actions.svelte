@@ -8,6 +8,7 @@
   import ButtonCancel from '@/components/UI/ButtonCancel.svelte'
   import ButtonIcon from '@/components/UI/ButtonIcon.svelte'
   import DeleteElement from '@/components/Work/DeleteElement.svelte'
+  import Installation from '@/components/Work/Installation.svelte'
   import OtherInformation from '@/components/Work/OtherInformation.svelte'
   import PlayButton from '@/components/Work/PlayButton.svelte'
   import SettingPopover from '@/components/Work/SettingPopover.svelte'
@@ -88,7 +89,7 @@
     <PlayButton workDetail={workDetail} autoPlay={autoPlay} />
     <Button
       leftIcon='i-material-symbols-drive-file-rename-outline'
-      text='Memo'
+      text='メモ'
       onclick={() => goto(`/memos/${id}?gamename=${workDetail.title}`)}
     />
     <div class='ml-auto flex items-center gap-2'>
@@ -114,6 +115,7 @@
       </APopover>
     </div>
   </div>
+  <Installation {workDetail} />
   <ImportManually
     bind:isOpen={isOpenImportManually}
     idInput={`${id}`}

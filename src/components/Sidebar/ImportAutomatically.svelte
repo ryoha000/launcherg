@@ -80,8 +80,9 @@
     {isOpen}
     onclose={closeDialog}
     oncancel={closeDialog}
-    title='Automatically import game'
-    confirmText='Start import'
+    title='フォルダからゲームを追加'
+    confirmText='ゲームを探して追加'
+    cancelText='キャンセル'
     fullmodal
     confirmDisabled={!$paths.length || !$paths.some(v => v.path) || isLoading()}
     onconfirm={handleConfirm}
@@ -89,7 +90,7 @@
     <div class='space-y-8'>
       <div class='space-y-4'>
         <div class='text-(h4 text-primary) font-medium'>
-          自動追加するフォルダ
+          ゲームを探すフォルダ
         </div>
         <form
           class='flex flex-col gap-2'
@@ -112,7 +113,7 @@
                 type='button'
                 tabindex={-1}
                 class='ml-auto bg-transparent p-2'
-                aria-label='Remove path'
+                aria-label='このフォルダを検索対象から外す'
               >
                 <div
                   class='i-iconoir-cancel h-5 w-5 color-text-tertiary transition-all hover:color-text-primary'
@@ -123,7 +124,7 @@
           <Button
             appendClass='m-auto'
             leftIcon='i-iconoir-plus'
-            text='Add folder path'
+            text='検索するフォルダを追加'
             type='submit'
             onclick={handleAddEmptyPath}
           />
@@ -135,10 +136,10 @@
           <Checkbox value={useCache()} on:update={e => setUseCache(e.detail.value)} />
           <div>
             <div class='text-(body text-primary) font-medium'>
-              前回から追加されたファイルのみを対象にする
+              前回の検索後に増えたファイルだけ調べる
             </div>
             <div class='text-(body2 text-tertiary)'>
-              自動追加が初回の場合このオプションは意味を持ちません。このオプションがオフの場合、自動追加は2分程度かかる場合があります。
+              初回はすべてのファイルを調べます。オフにすると、前回調べたファイルも含めて検索するため、時間がかかることがあります。
             </div>
           </div>
         </label>

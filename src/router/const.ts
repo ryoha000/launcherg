@@ -1,7 +1,7 @@
 import type { Descriptor } from './registry'
 import { keyedTab, pathParamExtractor, queryParamExtractor, singletonTab } from '@/store/tabs/schema'
 import ExtensionLog from '@/views/Debug/ExtensionLog.svelte'
-import ExtensionManager from '@/views/Debug/ExtensionManager.svelte'
+import Help from '@/views/Help.svelte'
 import Home from '@/views/Home.svelte'
 import ImageQueue from '@/views/ImageQueue.svelte'
 import Memo from '@/views/Memo.svelte'
@@ -20,14 +20,14 @@ export const ROUTE_REGISTRY = [
     kind: 'works',
     pathTemplate: '/works/(?<id>[^?]*)',
     component: Work,
-    icon: 'i-material-symbols-computer-outline-rounded color-accent-accent',
+    icon: 'i-material-symbols-computer-outline-rounded',
     tab: keyedTab(pathParamExtractor('id'), queryParamExtractor('gamename')),
   },
   {
     kind: 'memos',
     pathTemplate: '/memos/(?<id>[^?]*)',
     component: Memo,
-    icon: 'i-material-symbols-drive-file-rename-outline color-accent-edit',
+    icon: 'i-material-symbols-drive-file-rename-outline',
     tab: keyedTab(
       pathParamExtractor('id'),
       queryParamExtractor('gamename', v => `メモ - ${v}`),
@@ -37,35 +37,35 @@ export const ROUTE_REGISTRY = [
     kind: 'settings',
     pathTemplate: '/settings',
     component: Settings,
-    icon: 'i-material-symbols-settings-outline-rounded color-text-disabled',
+    icon: 'i-material-symbols-settings-outline-rounded',
     tab: singletonTab('設定'),
   },
   {
     kind: 'image-queue',
     pathTemplate: '/image-queue',
     component: ImageQueue,
-    icon: 'i-material-symbols-image-outline color-text-disabled',
+    icon: 'i-material-symbols-image-outline',
     tab: singletonTab('画像保存キュー'),
   },
   {
     kind: 'store-mapped',
     pathTemplate: '/store-mapped',
     component: StoreMapped,
-    icon: 'i-material-symbols-checklist color-text-disabled',
+    icon: 'i-material-symbols-checklist',
     tab: singletonTab('ダウンロード購入作品の管理'),
   },
   {
-    kind: 'debug-extensionmanager',
-    pathTemplate: '/debug/extensionmanager',
-    component: ExtensionManager,
-    icon: 'i-material-symbols-bug-report-outline-rounded color-text-tertiary',
-    tab: singletonTab('extensionmanager デバッグ'),
+    kind: 'help',
+    pathTemplate: '/help',
+    component: Help,
+    icon: 'i-material-symbols-help-outline-rounded',
+    tab: singletonTab('ヘルプ'),
   },
   {
-    kind: 'debug-extensionlog',
-    pathTemplate: '/debug/extensionlog',
+    kind: 'integration-log',
+    pathTemplate: '/help/browser-log',
     component: ExtensionLog,
-    icon: 'i-material-symbols-bug-report-outline-rounded color-text-tertiary',
-    tab: singletonTab('extensionlog デバッグ'),
+    icon: 'i-material-symbols-bug-report-outline-rounded',
+    tab: singletonTab('ブラウザ連携の詳細ログ'),
   },
 ] as const satisfies readonly Descriptor[]

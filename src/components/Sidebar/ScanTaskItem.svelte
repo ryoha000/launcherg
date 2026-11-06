@@ -44,11 +44,11 @@
         <div class='text-(body text-primary) font-semibold'>{title}</div>
         <div class={`text-[11px] leading-none ${statusLabelClass}`}>
           {#if status === 'idle'}
-            Pending
+            待機中
           {:else if status === 'running'}
-            Running
+            処理中
           {:else}
-            Done
+            完了
           {/if}
         </div>
       </div>

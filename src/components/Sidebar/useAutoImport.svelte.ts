@@ -1,6 +1,6 @@
 import { commandScanStart } from '@/lib/command'
 import { registerErogamescapeInformations } from '@/lib/registerErogamescapeInformations'
-import { showInfoToast } from '@/lib/toast'
+import { showErrorToast, showInfoToast } from '@/lib/toast'
 import { sidebarWorks } from '@/store/sidebarWorks'
 
 export function useAutoImport() {
@@ -15,13 +15,15 @@ export function useAutoImport() {
       await sidebarWorks.refetch()
 
       const text = res.length
-        ? `「${res[0]}」${
-          res.length === 1 ? 'が' : `、他${res.length}件`
-        }追加されました`
+        ? res.length === 1 ? `「${res[0]}」を追加しました` : `${res.length}本のゲームを追加しました`
         : '新しく追加されたゲームはありません'
 
       showInfoToast(text)
       return true
+    }
+    catch (error) {
+      showErrorToast(`ゲームを追加できませんでした。${String(error)}`)
+      return false
     }
     finally {
       isLoading = false

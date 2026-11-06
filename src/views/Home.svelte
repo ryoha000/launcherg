@@ -2,132 +2,49 @@
   import { route } from '@mateothegreat/svelte5-router'
   import { derived } from 'svelte/store'
   import Button from '@/components/UI/Button.svelte'
-  import LinkText from '@/components/UI/LinkText.svelte'
   import VirtualScroller from '@/components/UI/VirtualScroller.svelte'
   import VirtualScrollerMasonry from '@/components/UI/VirtualScrollerMasonry.svelte'
-  import {
-    commandGetWorkDetailsByWorkId,
-  } from '@/lib/command'
-  import { showErrorToast, showInfoToast } from '@/lib/toast'
+  import { commandGetWorkDetailsByWorkId } from '@/lib/command'
+  import { ROUTE_REGISTRY } from '@/router/const'
+  import { gameAdd } from '@/store/gameAdd'
   import { sidebarWorks } from '@/store/sidebarWorks'
-  import Icon from '/icon.png'
+  import { buildPath } from '@/store/tabs/schema'
 
   const memoRegex = /^smde_memo-(.+)$/
-  const memoPromises = Promise.all(
-    Object.keys(localStorage)
-      .map(v => v.match(memoRegex)?.[1] ?? '')
-      .filter(v => v)
-      .map(v => commandGetWorkDetailsByWorkId(v)),
-  )
-
-  const isOpenGettingStarted = true
-
+  const memoPromises = Promise.all(Object.keys(localStorage).map(v => v.match(memoRegex)?.[1] ?? '').filter(Boolean).map(v => commandGetWorkDetailsByWorkId(v)))
   const shown = sidebarWorks.shown
-  const flattenShown = derived(shown, $shown =>
-    $shown.flatMap(v => v.elements))
-
-  let disabledRefetchThumbnail = $state(false)
-  const refetchThumbnail = async () => {
-    try {
-      disabledRefetchThumbnail = true
-      // TODO: workId から erogamescape_id を取得する必要がある
-      // 現在は workId が string になったため、一時的に無効化
-      // const ids = $flattenShown
-      //   .filter(v => !v.thumbnail?.width && !v.thumbnail?.height)
-      //   .map(v => v.id)
-      // const caches = await scrapeAllGameCacheOnes(ids)
-      // await commandUpdateAllGameCache(caches)
-      await sidebarWorks.refetch()
-      showInfoToast('サムネイルの再取得が完了しました')
-    }
-    catch (e) {
-      showErrorToast('サムネイルの再取得に失敗しました')
-      console.error(e)
-    }
-    finally {
-      disabledRefetchThumbnail = false
-    }
-  }
+  const flattenShown = derived(shown, $shown => $shown.flatMap(v => v.elements))
 </script>
-
 <VirtualScroller className='p-8'>
   {#snippet topElement()}
-    <div class='mb-2 space-y-8'>
-      <div class='w-full flex items-center gap-2'>
-        <img src={Icon} alt='launcherg icon' class='h-12' />
-        <div class='text-(8 text-primary) font-logo'>Launcherg</div>
+    <div class='mb-6 space-y-6'>
+      <div class='flex items-center justify-between gap-4'>
+        <div><h1 class='text-(h2 text-primary) font-semibold'>ゲーム一覧</h1><p class='mt-1 text-(body2 text-secondary)'>{$sidebarWorks.length}本のゲーム</p></div>
+        <Button text='ゲームを追加' leftIcon='i-material-symbols-add-rounded' onclick={() => gameAdd.set({})} />
       </div>
-      {#if $sidebarWorks.length === 0 && isOpenGettingStarted}
-        <div
-          class='max-w-120 border border-(border-primary solid) rounded p-4 space-y-2'
-        >
-          <div class='flex items-center'>
-            <div class='text-(h3 text-primary) font-medium'>Getting started</div>
-          </div>
-          <div class='text-(body text-tertiary)'>
-            持っているゲームをこのランチャーに登録してみましょう。左のサイドバーにある「Add」ボタンから自動で追加できます。
-          </div>
+      {#if $sidebarWorks.length === 0}
+        <div class='mx-auto max-w-160 border border-border-primary rounded-xl bg-bg-secondary px-8 py-12 text-center space-y-5'>
+          <div class='i-material-symbols-sports-esports-outline-rounded mx-auto h-12 w-12 text-text-secondary'></div>
+          <h2 class='text-(h2 text-primary) font-semibold'>遊びたいゲームを、ここに。</h2>
+          <p class='text-(body text-secondary)'>インストール済みのゲームや、DMM/DLsiteで購入したゲームをLaunchergに追加できます。</p>
+          <div class='flex justify-center'><Button text='最初のゲームを追加' leftIcon='i-material-symbols-add-rounded' onclick={() => gameAdd.set({})} /></div>
         </div>
       {/if}
-      <div class='space-y-2'>
-        <div class='text-(h3 text-primary) font-medium'>Help</div>
-        <LinkText
-          href='https://youtu.be/GCTj6eRRgAM?si=WRFuBgNErwTJsNnk'
-          text='1分でわかる Launcherg'
-        />
-        <LinkText
-          href='https://ryoha000.hatenablog.com/entry/2023/09/24/003605'
-          text='よくある Q&A'
-        />
-      </div>
-      <div class='space-y-2'>
-        <div class='text-(h3 text-primary) font-medium'>Memo</div>
-        {#await memoPromises then details}
-          {#if details.length === 0 && $sidebarWorks.length !== 0}
-            <div
-              class='max-w-120 border border-(border-primary solid) rounded p-4 space-y-2'
-            >
-              <div class='flex items-center'>
-                <div class='text-(h3 text-primary) font-medium'>メモ機能</div>
-              </div>
-              <div class='text-(body text-tertiary)'>
-                このアプリにはメモ機能があります。サイドバーからゲームを選択して「Memo」ボタンを押すことでそのゲームについてメモを取ることができます。
-              </div>
-            </div>
-          {:else}
-            <div class='flex flex-(col) gap-1'>
-              {#each details.filter(Boolean) as d (d!.id)}
-                <a
-                  use:route
-                  href='/memos/{d!.id}?gamename={d!.title}'
-                  class='text-(body2 text-link) hover:underline-(1px text-link)'
-                >
-                  メモ - {d!.title}
-                </a>
+      {#await memoPromises then details}
+        {#if details.some(Boolean)}
+          <details class='text-(body2 text-secondary)'>
+            <summary class='cursor-pointer'>ゲームのメモ</summary>
+            <div class='mt-2 flex flex-col gap-1'>
+              {#each details.filter(Boolean) as detail (detail!.id)}
+                <a use:route href={`${buildPath(ROUTE_REGISTRY.find(r => r.kind === 'memos')!, detail!.id)}?${new URLSearchParams({ gamename: detail!.title })}`} class='text-text-link hover:underline'>{detail!.title}</a>
               {/each}
             </div>
-          {/if}
-        {/await}
-      </div>
-      <div class='flex items-center gap-4'>
-        <h3 class='text-(h3 text-primary) font-medium'>登録したゲーム</h3>
-        <Button
-          leftIcon='i-material-symbols-refresh-rounded'
-          text='サムネイルを再取得する'
-          disabled={disabledRefetchThumbnail}
-          onclick={refetchThumbnail}
-        />
-      </div>
+          </details>
+        {/if}
+      {/await}
     </div>
   {/snippet}
   {#snippet children({ containerHeight, contentsWidth, contentsScrollY, setVirtualHeight, contentsScrollTo })}
-    <VirtualScrollerMasonry
-      elements={flattenShown}
-      {setVirtualHeight}
-      {contentsScrollY}
-      {contentsWidth}
-      {containerHeight}
-      {contentsScrollTo}
-    />
+    <VirtualScrollerMasonry elements={flattenShown} {setVirtualHeight} {contentsScrollY} {contentsWidth} {containerHeight} {contentsScrollTo} />
   {/snippet}
 </VirtualScroller>

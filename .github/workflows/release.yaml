@@ -56,6 +56,8 @@ jobs:
         run: |
           pnpm --dir browser-extension exec playwright install chromium
           task check:browser-extension:auto-sync
+      - name: Check game setup and installation screens
+        run: task check:tauri:ui
       - name: Build Windows installer
         run: task build:release
       - name: Exercise the real native host with isolated data

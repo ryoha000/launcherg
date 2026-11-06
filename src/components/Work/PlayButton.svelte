@@ -6,8 +6,9 @@
   import { useStart } from '@/components/Work/action.svelte'
   import InstallPopover from '@/components/Work/InstallPopover.svelte'
   import PlayPopover from '@/components/Work/PlayPopover.svelte'
-  import { commandOpenUrl } from '@/lib/command'
+  import { useIntegrationActivityQuery } from '@/lib/data/queries/integrationActivity'
   import { useWorkLnkQuery } from '@/lib/data/queries/workLnk'
+  import { installationRequest, showInstallations, waitingInstallations } from '@/store/gameAdd'
   import { stripQueryParams } from '@/store/tabs/schema'
 
   interface Props {
@@ -18,6 +19,10 @@
   let { workDetail, autoPlay = false }: Props = $props()
 
   const workLnkQuery = useWorkLnkQuery(workDetail.id)
+  const activity = useIntegrationActivityQuery()
+  const waiting = $derived($waitingInstallations.find(w => w.workId === workDetail.id))
+  const job = $derived($activity.data?.jobs.find(j => j.store === 'DMM' ? j.storeId === workDetail.dmm?.storeId : j.storeId === workDetail.dlsite?.storeId))
+  const installing = $derived(!!waiting || (!!job && (job.phase === 'downloading' || job.phase === 'blocked' || job.phase === 'extracting' || job.retryRequested)))
   const isNotInstalled = $derived(!$workLnkQuery.data?.length)
 
   const { start } = useStart(workDetail, workLnkQuery)
@@ -90,19 +95,30 @@
 
   const installPopoverOptions = $derived(installOptions.map(option => option.store))
 
-  const install = async (url: string) => {
-    await commandOpenUrl(url)
+  const install = (url: string) => {
+    if (installing)
+      return
+    if (job?.phase === 'failed') {
+      showInstallations.set(true)
+      return
+    }
+    const option = installOptions.find(o => o.installUrl === url)
+    if (!option)
+      return
+    const storeId = option.store === 'DMM' ? workDetail.dmm?.storeId : workDetail.dlsite?.storeId
+    if (storeId)
+      installationRequest.set({ workId: workDetail.id, title: workDetail.title, store: option.store, storeId, url })
   }
 </script>
 
 <div class='min-w-0 flex items-center'>
   {#if isNotInstalled}
-    {#if installOptions.length > 0}
+    {#if installOptions.length > 0 && job?.phase !== 'failed'}
       <Button
         appendClass='rounded-r-0'
         leftIcon='i-material-symbols-download-rounded'
-        text='Install'
-        variant='accent-fill'
+        text={job?.phase === 'blocked' ? 'ブラウザで保留中' : installing ? 'インストール中' : 'インストール'}
+        disabled={installing || $workLnkQuery.isPending}
         onclick={() => install(installOptions[0].installUrl)}
       />
       <APopover>
@@ -117,10 +133,9 @@
                 theme: 'default',
                 delay: 1000,
               }}
-            variant='accent-fill'
           >
             <div
-              class='i-material-symbols-arrow-drop-down h-5 w-5 color-text-white'
+              class='i-material-symbols-arrow-drop-down h-5 w-5 color-ui-tertiary'
               class:rotate-180={open}
             ></div>
           </ButtonBase>
@@ -143,7 +158,7 @@
     <Button
       appendClass='rounded-r-0'
       leftIcon='i-material-symbols-power-rounded'
-      text='Play'
+      text='プレイ'
       variant='success'
       onclick={() => start('default')}
     />

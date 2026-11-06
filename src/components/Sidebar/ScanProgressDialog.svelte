@@ -22,34 +22,34 @@
 
   const exploreDescription = $derived.by(() => {
     if (progress.explore.status === 'idle') {
-      return 'Waiting to start'
+      return '開始を待っています'
     }
     if (progress.explore.status === 'done') {
-      return `${formatNumber(progress.explore.discoveredCandidates)} candidates found`
+      return `${formatNumber(progress.explore.discoveredCandidates)}件のファイルが見つかりました`
     }
-    return `${formatNumber(progress.explore.discoveredCandidates)} candidates found / Current: ${progress.explore.currentPath ?? '-'}`
+    return `${formatNumber(progress.explore.discoveredCandidates)}件のファイルを発見 / 検索中：${progress.explore.currentPath ?? '-'}`
   })
 
   const judgeDescription = $derived.by(() => {
     const judged = formatNumber(progress.judge.judgedCount)
     const recognized = formatNumber(progress.judge.recognizedCount)
     if (progress.judge.totalCandidates !== null) {
-      return `${judged} / ${formatNumber(progress.judge.totalCandidates)} matched / ${recognized} recognized`
+      return `${judged} / ${formatNumber(progress.judge.totalCandidates)}件を確認 / ${recognized}件のゲームを特定`
     }
-    return `${judged} matched / ${recognized} recognized`
+    return `${judged}件を確認 / ${recognized}件のゲームを特定`
   })
 
   const imageDescription = $derived.by(() => {
     if (progress.images.status === 'idle') {
-      return 'Waiting to start'
+      return '開始を待っています'
     }
     if (progress.images.status === 'done') {
-      return `${formatNumber(progress.images.processedCount)} fetched`
+      return `${formatNumber(progress.images.processedCount)}件の処理が完了しました`
     }
     if (progress.images.totalCount !== null) {
-      return `${formatNumber(progress.images.processedCount)} / ${formatNumber(progress.images.totalCount)} fetched`
+      return `${formatNumber(progress.images.processedCount)} / ${formatNumber(progress.images.totalCount)}件の処理が完了`
     }
-    return `${formatNumber(progress.images.processedCount)} fetched`
+    return `${formatNumber(progress.images.processedCount)}件の処理が完了`
   })
 </script>
 
@@ -58,17 +58,17 @@
     <div class='space-y-3'>
       <ScanTaskItem
         status={progress.explore.status}
-        title='Scanning'
+        title='フォルダ内のファイルを探す'
         description={exploreDescription}
       />
       <ScanTaskItem
         status={progress.judge.status}
-        title='Matching'
+        title='ゲーム名を確認する'
         description={judgeDescription}
       />
       <ScanTaskItem
         status={progress.images.status}
-        title='Fetching'
+        title='ゲームの画像を取得する'
         description={imageDescription}
       />
     </div>

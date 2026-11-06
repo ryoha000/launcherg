@@ -33,13 +33,13 @@ export function useImportManually() {
   ) => {
     const id = parseErogameScapeId(idInput)
     if (!id) {
-      return showErrorToast('ErogameScape の id として解釈できませんでした')
+      return showErrorToast('ErogameScapeのゲーム情報ページのURL、または数字のIDを入力してください。')
     }
 
     const gameCache = await commandGetGameCacheById(id)
     if (!gameCache) {
       return showErrorToast(
-        '存在しない id でした。ErogameScape を確認して存在していたらバグなので @ryoha000 に連絡していただけると幸いです。',
+        'ゲーム情報が見つかりませんでした。ErogameScapeのURLまたはIDを確認してください。',
       )
     }
 

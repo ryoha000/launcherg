@@ -12,7 +12,7 @@
   <div
     class='flex items-center gap-4 p-(y-2 l-4 r-2) text-(body3 text-primary) font-bold'
   >
-    <div class='whitespace-nowrap'>Select store for install</div>
+    <div class='whitespace-nowrap'>インストール元を選択</div>
     <button
       onclick={close}
       class='i-iconoir-cancel ml-auto h-5 w-5 color-text-tertiary transition-all hover:color-text-primary'

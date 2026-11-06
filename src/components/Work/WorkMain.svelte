@@ -15,7 +15,7 @@
 
   const { workDetail, workInformation, autoPlay = false }: Props = $props()
 
-  const seiyaUrlPromise = $derived(seiya.getUrl(workDetail.title))
+  const seiyaUrlPromise = $derived(seiya.getUrl(workDetail.title).catch(() => ''))
   const summaryValue = $derived([
     {
       label: 'ブランド',
@@ -23,9 +23,9 @@
       component: LinkToSidebar,
     },
     { label: '発売日', value: workInformation?.sellday ?? '不明' },
-    { label: '平均プレイ時間', value: `${workInformation?.statistics.playTime}` },
-    { label: '中央値', value: `${workInformation?.statistics.median}` },
-    { label: 'データ数', value: `${workInformation?.statistics.count}` },
+    { label: '平均プレイ時間', value: `${workInformation?.statistics.playTime ?? '不明'}` },
+    { label: '中央値', value: `${workInformation?.statistics.median ?? '不明'}` },
+    { label: 'データ数', value: `${workInformation?.statistics.count ?? '不明'}` },
   ])
 </script>
 
@@ -33,19 +33,17 @@
   <div class='text-(h1 text-primary) font-bold'>{workDetail.title}</div>
   <Actions {workDetail} id={workDetail.id} autoPlay={autoPlay} />
   <div class='flex items-center'>
-    <LinkButton href={workInformation?.officialHomePage ?? ''} text='Official' withIcon />
+    {#if workInformation?.officialHomePage}<LinkButton href={workInformation.officialHomePage} text='公式サイト' withIcon />{/if}
     {#if workInformation?.erogamescapeId}
       <LinkButton
         href='https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game={workInformation.erogamescapeId}'
         text='ErogameScape'
         withIcon
       />
-    {:else}
-      <span class='text-gray-500'>EGS ID未連携</span>
     {/if}
     {#await seiyaUrlPromise then url}
-      <LinkButton href={url} text='誠也の部屋' withIcon />
+      {#if url}<LinkButton href={url} text='誠也の部屋' withIcon />{/if}
     {/await}
   </div>
-  <Table title='Summary' rows={summaryValue} />
+  <Table title='作品情報' rows={summaryValue} />
 </div>

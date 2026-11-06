@@ -32,7 +32,7 @@
 
 <Modal
   isOpen={props.isOpen}
-  title='ライブラリから削除する'
+  title='Launchergからゲームを削除する'
   confirmText='削除する'
   cancelText='キャンセル'
   onconfirm={onConfirm}
@@ -41,7 +41,7 @@
 >
   {#snippet children()}
     <div class='space-y-3'>
-      <div>対象の項目はライブラリから削除され、以後の同期でも自動登録されません。PC上のファイルや購入履歴には影響しません。必要になったら設定を解除して再取り込みできます。</div>
+      <div>このゲームをLaunchergから削除し、次回から自動で追加しないようにします。PC上のファイルやストアでの購入履歴は残ります。この設定を解除すると、再び追加できます。</div>
       {#if props.targetTitle}
         <div class='text-(sm text-secondary)'>対象: {props.targetTitle}</div>
       {/if}

@@ -3,6 +3,10 @@
 version: '3'
 
 tasks:
+  check:tauri:ui:
+    description: ゲーム追加・初回連携・インストール進捗と再試行の画面操作を検証
+    cmds:
+      - node scripts/product-ux-smoke.mjs
   diagnose:browser:
     description: ブラウザ連携の登録・自動同期ログ・DB件数を読み取り専用で確認
     cmds:

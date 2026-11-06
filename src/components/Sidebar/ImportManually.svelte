@@ -14,6 +14,8 @@
     cancelText?: string
     idInput?: string
     path?: string
+    errorMessage?: string
+    busy?: boolean
     onconfirm?: (exePath: string | null, lnkPath: string | null, gameCache: AllGameCacheOne) => void
     oncancel?: () => void
   }
@@ -21,9 +23,11 @@
   let {
     isOpen = $bindable(),
     withInputPath = true,
-    cancelText = 'Cancel',
+    cancelText = 'キャンセル',
     idInput = $bindable(''),
     path = $bindable(''),
+    errorMessage = '',
+    busy = false,
     onconfirm,
     oncancel,
   }: Props = $props()
@@ -55,17 +59,18 @@
   {isOpen}
   onclose={() => (isOpen = false)}
   {oncancel}
-  title='Manually import game'
-  confirmText='Import'
+  title='起動ファイルからゲームを追加'
+  confirmText='追加する'
   {cancelText}
-  confirmDisabled={!idInput || (!path && withInputPath)}
+  confirmDisabled={busy || !idInput || (!path && withInputPath)}
   onconfirm={onConfirm}
 >
   <div class='space-y-4'>
+    {#if errorMessage}<p role='alert' class='text-text-error'>{errorMessage}</p>{/if}
     {#if withInputPath}
       <InputPath
         {path}
-        label='EXEファイル or ショットカットファイル のパス'
+        label='ゲームを起動するファイル（.exe）またはショートカット'
         placeholder='C:\game\Monkeys!!\Monkeys!!.exe'
         on:update={e => (path = e.detail.value)}
       />
@@ -73,13 +78,14 @@
     <div class='space-y-2'>
       <Input
         bind:value={idInput}
-        label='ErogameScape ID or URL'
-        placeholder='17909 or https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=17909'
+        label='ErogameScapeのゲーム情報ページのURLまたはID'
+        placeholder='例：17909 または https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=17909'
         on:update={e => (idInput = e.detail.value)}
       />
+      <p class='text-(body2 text-secondary)'>ゲーム名などを登録するために使います。候補から選ぶか、ErogameScapeのゲーム情報ページのURLを入力してください。</p>
       {#if candidates.length !== 0}
         <div class='pl-2 space-y-1'>
-          <h4 class='mb-1 text-(body text-primary) font-medium'>候補</h4>
+          <h4 class='mb-1 text-(body text-primary) font-medium'>このファイルに該当するゲームの候補</h4>
           <div class='w-full'>
             {#each candidates as [id, gamename] (id)}
               <button
