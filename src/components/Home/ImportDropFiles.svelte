@@ -2,12 +2,11 @@
   import type { WorkPathInput } from '@/lib/command'
   import type { AllGameCacheOne } from '@/lib/types'
   import { onDestroy, onMount } from 'svelte'
+  import { get } from 'svelte/store'
   import { useFileDrop } from '@/components/Home/fileDrop.svelte'
   import ImportManually from '@/components/Sidebar/ImportManually.svelte'
-  import { commandRegisterWorkFromPath } from '@/lib/command'
-  import { registerErogamescapeInformations } from '@/lib/registerErogamescapeInformations'
+  import { useRegisterGameMutation, useRegisterLocalGameMutation } from '@/lib/data/queries/integrationActivity'
   import { showInfoToast } from '@/lib/toast'
-  import { sidebarWorks } from '@/store/sidebarWorks'
 
   const { targetFileAccessor, popToTargetFile, startListening, stopListening } = useFileDrop()
 
@@ -16,6 +15,9 @@
 
   let isOpenImportFileDrop = $derived(targetFileAccessor() !== undefined)
 
+  const register = useRegisterGameMutation()
+  const registerLocal = useRegisterLocalGameMutation()
+  let error = $state('')
   const next = () => {
     popToTargetFile()
   }
@@ -31,12 +33,23 @@
     else {
       path = { type: 'lnk', lnkPath: lnkPath as string }
     }
-    await commandRegisterWorkFromPath({ path, gameCache })
-    await registerErogamescapeInformations()
-    await sidebarWorks.refetch()
-    showInfoToast(`${gameCache.gamename}を登録しました。`)
-    isOpenImportFileDrop = false
-    setTimeout(next, 0)
+    error = ''
+    try {
+      await get(register).mutateAsync({ path, gameCache })
+      showInfoToast(`${gameCache.gamename}を登録しました。`)
+      isOpenImportFileDrop = false
+      setTimeout(next, 0)
+    }
+    catch (cause) { error = String(cause) }
+  }
+  const importWithoutCatalog = async (path: string) => {
+    error = ''
+    try {
+      await get(registerLocal).mutateAsync(path.toLowerCase().endsWith('.exe') ? { type: 'exe', exePath: path } : { type: 'lnk', lnkPath: path })
+      isOpenImportFileDrop = false
+      setTimeout(next, 0)
+    }
+    catch (cause) { error = String(cause) }
   }
   const skipImport = () => {
     isOpenImportFileDrop = false
@@ -48,6 +61,10 @@
   bind:isOpen={isOpenImportFileDrop}
   path={targetFileAccessor()}
   cancelText='Skip'
+  allowWithoutCatalog
+  onconfirmWithoutCatalog={importWithoutCatalog}
+  busy={$register.isPending || $registerLocal.isPending}
+  errorMessage={error}
   onconfirm={importManually}
   oncancel={skipImport}
 />

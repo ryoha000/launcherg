@@ -1,7 +1,8 @@
 <script lang='ts'>
-  import type { WorkDetailsVm, WorkPathInput } from '@/lib/command'
+  import type { WorkDetailsVm } from '@/lib/command'
   import type { AllGameCacheOne } from '@/lib/types'
   import { goto } from '@mateothegreat/svelte5-router'
+  import { get } from 'svelte/store'
   import ImportManually from '@/components/Sidebar/ImportManually.svelte'
   import APopover from '@/components/UI/APopover.svelte'
   import Button from '@/components/UI/Button.svelte'
@@ -12,17 +13,14 @@
   import OtherInformation from '@/components/Work/OtherInformation.svelte'
   import PlayButton from '@/components/Work/PlayButton.svelte'
   import SettingPopover from '@/components/Work/SettingPopover.svelte'
+
   import {
-    commandDeleteWork,
     commandGetWorkPaths,
     commandOpenFolder,
-    commandRegisterWorkFromPath,
     commandUpdateWorkLike,
   } from '@/lib/command'
-
-  import { registerErogamescapeInformations } from '@/lib/registerErogamescapeInformations'
+  import { useUpdateWorkCatalogMutation } from '@/lib/data/queries/integrationActivity'
   import { sidebarWorks } from '@/store/sidebarWorks'
-  import { deleteTab, selected, tabs } from '@/store/tabs'
 
   interface Props {
     workDetail: WorkDetailsVm
@@ -53,31 +51,19 @@
   }
 
   let isOpenImportManually = $state(false)
+  const updateCatalog = useUpdateWorkCatalogMutation()
+  let catalogError = $state('')
   const onChangeGame = async (
-    exePath: string | null,
-    lnkPath: string | null,
+    _exePath: string | null,
+    _lnkPath: string | null,
     gameCache: AllGameCacheOne,
   ) => {
-    // 既存要素の EGS ID と新しい候補の EGS ID を比較して差し替え判定
-    const currentEgsId = workDetail.erogamescapeId
-    const isChangedGame = !currentEgsId || currentEgsId !== gameCache.id
-    if (isChangedGame) {
-      await commandDeleteWork(workDetail.id)
+    catalogError = ''
+    try {
+      await get(updateCatalog).mutateAsync({ workId: workDetail.id, gameCache })
+      isOpenImportManually = false
     }
-    let path: WorkPathInput
-    if (exePath) {
-      path = { type: 'exe', exePath }
-    }
-    else {
-      path = { type: 'lnk', lnkPath: lnkPath as string }
-    }
-    await commandRegisterWorkFromPath({ path, gameCache })
-    await registerErogamescapeInformations()
-    await sidebarWorks.refetch()
-    if (isChangedGame) {
-      deleteTab($tabs[$selected].id)
-    }
-    isOpenImportManually = false
+    catch (cause) { catalogError = String(cause) }
   }
 
   let isOpenDelete = $state(false)
@@ -118,7 +104,10 @@
   <Installation {workDetail} />
   <ImportManually
     bind:isOpen={isOpenImportManually}
-    idInput={`${id}`}
+    idInput={`${workDetail.erogamescapeId ?? ''}`}
+    withInputPath={false}
+    busy={$updateCatalog.isPending}
+    errorMessage={catalogError}
     path={(lnks[0]?.lnkPath ?? '')}
     onconfirm={onChangeGame}
     oncancel={() => (isOpenImportManually = false)}

@@ -1,11 +1,11 @@
 <script lang='ts'>
   import type { AllGameCacheOne } from '@/lib/types'
 
-  import { run } from 'svelte/legacy'
+  import { writable } from 'svelte/store'
   import Input from '@/components/UI/Input.svelte'
   import InputPath from '@/components/UI/InputPath.svelte'
   import Modal from '@/components/UI/Modal.svelte'
-  import { commandGetGameCandidates } from '@/lib/command'
+  import { useGameCandidatesQuery } from '@/lib/data/queries/integrationActivity'
   import { useImportManually } from '@/lib/importManually'
 
   interface Props {
@@ -16,6 +16,8 @@
     path?: string
     errorMessage?: string
     busy?: boolean
+    allowWithoutCatalog?: boolean
+    onconfirmWithoutCatalog?: (path: string) => void
     onconfirm?: (exePath: string | null, lnkPath: string | null, gameCache: AllGameCacheOne) => void
     oncancel?: () => void
   }
@@ -28,26 +30,26 @@
     path = $bindable(''),
     errorMessage = '',
     busy = false,
+    allowWithoutCatalog = false,
+    onconfirmWithoutCatalog,
     onconfirm,
     oncancel,
   }: Props = $props()
 
-  let candidates: [number, string][] = $state([])
-  run(() => {
-    (async () => {
-      if (!path) {
-        candidates = []
-        return
-      }
-      candidates = await commandGetGameCandidates(path)
-    })()
-  })
+  const pathStore = writable(path)
+  $effect(() => pathStore.set(path))
+  const candidateQuery = useGameCandidatesQuery(pathStore)
+  const candidates = $derived($candidateQuery.data ?? [])
   const clickCandidate = (id: number) => {
     idInput = `${id}`
   }
 
   const { getNewWorkByInputs } = useImportManually()
   const onConfirm = async () => {
+    if (!idInput.trim() && allowWithoutCatalog) {
+      onconfirmWithoutCatalog?.(path)
+      return
+    }
     const val = await getNewWorkByInputs(idInput, path)
     if (val) {
       onconfirm?.(val.exePath, val.lnkPath, val.gameCache)
@@ -59,10 +61,10 @@
   {isOpen}
   onclose={() => (isOpen = false)}
   {oncancel}
-  title='起動ファイルからゲームを追加'
-  confirmText='追加する'
+  title={withInputPath ? '起動ファイルからゲームを追加' : 'カタログの紐付けを変更'}
+  confirmText={withInputPath ? '追加する' : '変更する'}
   {cancelText}
-  confirmDisabled={busy || !idInput || (!path && withInputPath)}
+  confirmDisabled={busy || (!idInput && !allowWithoutCatalog) || (!path && withInputPath)}
   onconfirm={onConfirm}
 >
   <div class='space-y-4'>
@@ -78,11 +80,11 @@
     <div class='space-y-2'>
       <Input
         bind:value={idInput}
-        label='ErogameScapeのゲーム情報ページのURLまたはID'
+        label={`ErogameScapeのゲーム情報ページのURLまたはID${allowWithoutCatalog ? '（任意）' : ''}`}
         placeholder='例：17909 または https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=17909'
         on:update={e => (idInput = e.detail.value)}
       />
-      <p class='text-(body2 text-secondary)'>ゲーム名などを登録するために使います。候補から選ぶか、ErogameScapeのゲーム情報ページのURLを入力してください。</p>
+      <p class='text-(body2 text-secondary)'>{allowWithoutCatalog ? '未入力でも、起動ファイルの名前で追加できます。カタログは追加後に設定できます。' : '候補から選ぶか、ErogameScapeのゲーム情報ページのURLを入力してください。'}</p>
       {#if candidates.length !== 0}
         <div class='pl-2 space-y-1'>
           <h4 class='mb-1 text-(body text-primary) font-medium'>このファイルに該当するゲームの候補</h4>

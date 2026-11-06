@@ -153,18 +153,18 @@ export function useImportProgress() {
 
     await event.startListen('scanEnrichResult', (payload) => {
       const key = (payload.installationRoot ?? payload.path).replaceAll('/', '\\').toLowerCase()
-      if (payload.status !== 'existing_conflict')
+      if (payload.status === 'candidate' || payload.status === 'resolved' || payload.status === 'recognized')
         progress.judge.judgedCount += 1
       switch (payload.status) {
         case 'resolved':
-          progress.judge.recognizedCount += 1
+          if (!resolvedRoots.has(key))
+            progress.judge.recognizedCount += 1
           resolvedRoots.add(key)
-          progress.reviews = progress.reviews.filter(r => r.key !== key)
           break
         case 'recognized':
-        case 'existing_conflict':
-          if (payload.status === 'recognized' && resolvedRoots.has(key))
-            break
+          if (!resolvedRoots.has(key))
+            progress.judge.recognizedCount += 1
+          resolvedRoots.add(key)
           progress.reviews = progress.reviews.filter(r => r.key !== key)
           progress.reviews.push({
             key,
@@ -172,6 +172,22 @@ export function useImportProgress() {
             reason: payload.reviewReason ?? 'no_full_title_evidence',
             launches: payload.launchCandidates ?? [],
             catalogs: payload.catalogCandidates ?? [],
+          })
+          break
+        case 'imported':
+        case 'existing':
+        case 'existing_conflict':
+          progress.reviews = progress.reviews.filter(r => r.key !== key)
+          if (!payload.reviewReason)
+            break
+          progress.reviews.push({
+            key,
+            title: payload.title ?? payload.path,
+            reason: payload.reviewReason ?? 'no_full_title_evidence',
+            launches: payload.launchCandidates ?? [],
+            catalogs: payload.catalogCandidates ?? [],
+            workId: payload.workId ?? undefined,
+            registered: !!payload.workId,
           })
           break
         default: break

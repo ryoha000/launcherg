@@ -22,6 +22,10 @@ use domain::service::work_registration::{
 use domain::windows::shell_link::{CreateShortcutRequest, ShellLink as _};
 use domain::windows::WindowsExt;
 
+mod local;
+#[cfg(test)]
+mod local_test;
+
 pub struct WorkRegistrationServiceImpl<M, R, W>
 where
     M: RepositoryManager<R>,
@@ -56,6 +60,24 @@ where
     R: RepositoriesExt + Send + Sync + 'static,
     W: WindowsExt + Send + Sync + 'static,
 {
+    async fn update_catalog(
+        &self,
+        work_id: domain::StrId<domain::works::Work>,
+        egs_id: i32,
+        title: String,
+        thumbnail_url: String,
+    ) -> anyhow::Result<()> {
+        self.update_local_catalog(work_id, egs_id, title, thumbnail_url)
+            .await
+    }
+
+    async fn register_local(
+        &self,
+        requests: Vec<domain::service::work_registration::LocalWorkRegistrationRequest>,
+    ) -> anyhow::Result<Vec<WorkRegistrationResult>> {
+        self.register_local_inner(requests).await
+    }
+
     async fn register(
         &self,
         requests: Vec<WorkRegistrationRequest>,

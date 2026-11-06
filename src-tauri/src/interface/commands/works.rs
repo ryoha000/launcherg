@@ -146,6 +146,68 @@ pub async fn register_work_from_path(
 }
 
 #[tauri::command]
+pub async fn register_local_work(
+    modules: State<'_, Arc<Modules>>,
+    path: WorkPathInput,
+) -> anyhow::Result<(), CommandError> {
+    let candidate = match path {
+        WorkPathInput::Exe { exe_path } => {
+            domain::scan::WorkCandidate::new(exe_path.into(), domain::scan::CandidateKind::Exe)
+        }
+        WorkPathInput::Lnk { lnk_path } => {
+            domain::scan::WorkCandidate::new(lnk_path.into(), domain::scan::CandidateKind::Shortcut)
+        }
+    };
+    modules
+        .work_pipeline_use_case()
+        .import_without_catalog(candidate)
+        .await?;
+    ImageQueueDrainService::drain_until_empty(modules.image_queue_runner().as_ref()).await?;
+    modules
+        .work_thumbnail_use_case()
+        .backfill_thumbnail_sizes()
+        .await?;
+    modules
+        .pubsub()
+        .notify(PubSubEvent::AppSignalRefetchWorks(AppSignalPayload {
+            source: AppSignalSourcePayload::NativeMessagingHost,
+            event: AppSignalEventPayload::RefetchWorks,
+            issued_at: Utc::now(),
+        }))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn update_work_catalog(
+    modules: State<'_, Arc<Modules>>,
+    work_id: String,
+    game_cache: AllGameCacheOne,
+) -> anyhow::Result<(), CommandError> {
+    modules
+        .work_use_case()
+        .update_catalog(
+            work_id,
+            game_cache.id,
+            game_cache.gamename,
+            game_cache.thumbnail_url,
+        )
+        .await?;
+    ImageQueueDrainService::drain_until_empty(modules.image_queue_runner().as_ref()).await?;
+    modules
+        .work_thumbnail_use_case()
+        .backfill_thumbnail_sizes()
+        .await?;
+    modules
+        .pubsub()
+        .notify(PubSubEvent::AppSignalRefetchWorks(AppSignalPayload {
+            source: AppSignalSourcePayload::NativeMessagingHost,
+            event: AppSignalEventPayload::RefetchWorks,
+            issued_at: Utc::now(),
+        }))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn process_pending_exe_links(
     modules: State<'_, Arc<Modules>>,
 ) -> anyhow::Result<(), CommandError> {

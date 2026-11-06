@@ -39,9 +39,12 @@ mod tests {
     fn default_registrar() -> Arc<MockWorkRegistrationService> {
         let mut registrar = MockWorkRegistrationService::new();
         registrar
-            .expect_register()
+            .expect_register_local()
             .times(0..)
-            .returning(|_| Box::pin(async { Ok::<_, anyhow::Error>(Vec::new()) }));
+            .returning(|requests| Box::pin(async move { Ok(requests.into_iter().map(|request| domain::service::work_registration::WorkRegistrationResult {
+                resolved_keys: request.egs_id.map(domain::service::work_registration::UniqueWorkKey::ErogamescapeId).into_iter().collect(),
+                work_id: domain::StrId::new("100".into()), is_new_work: true,
+            }).collect()) }));
         Arc::new(registrar)
     }
 
@@ -370,34 +373,32 @@ mod tests {
         let manager = Arc::new(TestRepositoryManager::new(repos));
         let linker = default_linker();
         let mut registrar = MockWorkRegistrationService::new();
-        registrar.expect_register().times(1).returning(|requests| {
-            // WorkRegistrationRequestが正しく作成されていることを確認
-            assert_eq!(requests.len(), 1);
-            assert_eq!(requests[0].keys.len(), 1);
-            if let domain::service::work_registration::UniqueWorkKey::ErogamescapeId(id) =
-                &requests[0].keys[0]
-            {
-                assert_eq!(*id, 10);
-            } else {
-                panic!("Expected ErogamescapeId");
-            }
-            assert_eq!(requests[0].insert.title, "A");
-            assert!(requests[0].insert.path.is_some());
-            // icon と thumbnail が設定されていることを確認
-            assert!(requests[0].insert.icon.is_some());
-            assert!(requests[0].insert.thumbnail.is_some());
-            Box::pin(async {
-                Ok::<_, anyhow::Error>(vec![
-                    domain::service::work_registration::WorkRegistrationResult {
-                        resolved_keys: vec![
-                            domain::service::work_registration::UniqueWorkKey::ErogamescapeId(10),
-                        ],
-                        work_id: domain::StrId::new("100".to_string()),
-                        is_new_work: true,
-                    },
-                ])
-            })
-        });
+        registrar
+            .expect_register_local()
+            .times(1)
+            .returning(|requests| {
+                // WorkRegistrationRequestが正しく作成されていることを確認
+                assert_eq!(requests.len(), 1);
+                assert_eq!(requests[0].egs_id, Some(10));
+                assert_eq!(requests[0].insert.title, "A");
+                assert!(requests[0].insert.path.is_some());
+                // icon と thumbnail が設定されていることを確認
+                assert!(requests[0].insert.icon.is_some());
+                assert!(requests[0].insert.thumbnail.is_some());
+                Box::pin(async {
+                    Ok::<_, anyhow::Error>(vec![
+                        domain::service::work_registration::WorkRegistrationResult {
+                            resolved_keys: vec![
+                                domain::service::work_registration::UniqueWorkKey::ErogamescapeId(
+                                    10,
+                                ),
+                            ],
+                            work_id: domain::StrId::new("100".to_string()),
+                            is_new_work: true,
+                        },
+                    ])
+                })
+            });
         let registrar = Arc::new(registrar);
         let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
@@ -444,7 +445,7 @@ mod tests {
         let linker = default_linker();
         let mut registrar = MockWorkRegistrationService::new();
         registrar
-            .expect_register()
+            .expect_register_local()
             .times(1)
             .returning(|_| Box::pin(async { Err(anyhow::anyhow!("fail")) }));
         let registrar = Arc::new(registrar);

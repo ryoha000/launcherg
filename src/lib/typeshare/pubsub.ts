@@ -40,6 +40,7 @@ export interface EnrichResultPayload {
 	installationRoot?: string;
 	catalogCandidates: string[];
 	launchCandidates: string[];
+	workId?: string;
 }
 
 export interface ExtensionConnectionPayload {

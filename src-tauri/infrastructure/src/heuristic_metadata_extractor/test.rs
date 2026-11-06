@@ -6,6 +6,43 @@ use domain::{
 };
 
 #[test]
+fn manual_import_未知のゲームも選択した起動先で追加しシステムと補助ツールは拒否する() {
+    for (target, allowed) in [
+        (r"C:\games\未知のゲーム\Main.exe", true),
+        (r"C:\games\未知のゲーム\UnityCrashHandler64.exe", false),
+        (r"C:\Windows\System32\cmd.exe", false),
+    ] {
+        let target = std::path::PathBuf::from(target);
+        let mut reader = MockLaunchMetadataReader::new();
+        let metadata = LaunchMetadata {
+            target: target.clone(),
+            product_name: String::new(),
+            file_description: String::new(),
+            has_arguments: false,
+            arguments: String::new(),
+            installed_product_name: None,
+            installation: None,
+        };
+        reader
+            .expect_read()
+            .returning(move |_| Ok(Some(metadata.clone())));
+        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+            Arc::new(Matcher::with_default_config(vec![])),
+            Arc::new(reader),
+        );
+        let result =
+            extractor.manual_import(WorkCandidate::new(target.clone(), CandidateKind::Exe));
+        assert_eq!(result.is_ok(), allowed);
+        if allowed {
+            let work = result.unwrap();
+            assert_eq!(work.egs_id, None);
+            assert_eq!(work.title, "未知のゲーム");
+            assert_eq!(work.candidate.path, target);
+        }
+    }
+}
+
+#[test]
 fn enrich_複数の独立した根拠で一意に確定できる場合だけ登録する() {
     struct Case {
         label: &'static str,
@@ -205,7 +242,7 @@ fn enrich_複数の独立した根拠で一意に確定できる場合だけ登�
         let actual = match result {
             WorkCandidateOrResolvedWork::Resolved(work) => {
                 assert_eq!(work.candidate, candidate);
-                Some(work.egs_id)
+                work.egs_id
             }
             WorkCandidateOrResolvedWork::Recognized(_) => panic!("unexpected installation"),
             WorkCandidateOrResolvedWork::Candidate(work) => {
@@ -351,7 +388,7 @@ fn enrich_省略名だけの一致やメーカー階層で誤認しない() {
         };
         let (result, _) = extractor.diagnose(WorkCandidate::new(case.path.into(), kind));
         let actual = match result {
-            WorkCandidateOrResolvedWork::Resolved(work) => Some(work.egs_id),
+            WorkCandidateOrResolvedWork::Resolved(work) => work.egs_id,
             _ => None,
         };
         assert_eq!(actual, case.expected, "{}", case.path);

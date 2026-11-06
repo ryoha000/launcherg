@@ -143,6 +143,34 @@ impl domain::repository::RepositoriesExt for TestRepositories {
 
 #[cfg(test)]
 impl domain::repository::works::WorkRepository for TestRepositories {
+    async fn update_title(
+        &mut self,
+        work_id: domain::StrId<domain::works::Work>,
+        title: &str,
+    ) -> anyhow::Result<()> {
+        self.work.lock().await.update_title(work_id, title).await
+    }
+    async fn find_work_id_by_local_source(
+        &mut self,
+        source: &str,
+    ) -> anyhow::Result<Option<domain::StrId<domain::works::Work>>> {
+        self.work
+            .lock()
+            .await
+            .find_work_id_by_local_source(source)
+            .await
+    }
+    async fn insert_local_source(
+        &mut self,
+        work_id: domain::StrId<domain::works::Work>,
+        source: &str,
+    ) -> anyhow::Result<()> {
+        self.work
+            .lock()
+            .await
+            .insert_local_source(work_id, source)
+            .await
+    }
     async fn list_local_registrations(
         &mut self,
     ) -> anyhow::Result<Vec<domain::repository::works::LocalWorkRegistration>> {

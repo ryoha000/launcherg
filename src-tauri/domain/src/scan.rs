@@ -16,18 +16,52 @@ pub enum CandidateKind {
     Other,
 }
 
-#[derive(new, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedWork {
     pub candidate: WorkCandidate,
     pub title: String,
-    pub egs_id: i32,
+    pub egs_id: Option<i32>,
     pub distance: f32,
-    #[new(default)]
     pub installation_root: Option<PathBuf>,
-    #[new(default)]
     pub observed_path: Option<PathBuf>,
-    #[new(default)]
     pub launch_target: Option<PathBuf>,
+    pub review_reason: Option<String>,
+    pub catalog_candidates: Vec<(i32, String)>,
+    pub launch_candidates: Vec<PathBuf>,
+}
+
+impl ResolvedWork {
+    pub fn new(candidate: WorkCandidate, title: String, egs_id: i32, distance: f32) -> Self {
+        Self {
+            candidate,
+            title,
+            egs_id: Some(egs_id),
+            distance,
+            installation_root: None,
+            observed_path: None,
+            launch_target: None,
+            review_reason: None,
+            catalog_candidates: Vec::new(),
+            launch_candidates: Vec::new(),
+        }
+    }
+
+    /// 同じゲーム一式の複数の発見経路をまとめる。推測したカタログIDを識別子にしない。
+    pub fn local_key(&self) -> String {
+        local_path_key(
+            self.installation_root
+                .as_deref()
+                .or(self.launch_target.as_deref())
+                .unwrap_or(&self.candidate.path),
+        )
+    }
+}
+
+pub fn local_path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
 }
 
 #[derive(new, Clone, Debug, PartialEq)]
@@ -75,6 +109,8 @@ pub trait MetadataExtractor {
     fn enrich(&self, c: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork>;
     /// 既存登録との保存先比較に使う。タイトルの推測には使わない。
     fn launch_target(&self, c: &WorkCandidate) -> Option<PathBuf>;
+    /// ユーザーが選んだ実行ファイルをカタログなしで追加する。実在・形式・役割は検証する。
+    fn manual_import(&self, candidate: WorkCandidate) -> anyhow::Result<ResolvedWork>;
 }
 
 /// 実行せずに取得できる、起動先と実行ファイルの情報。
@@ -105,7 +141,31 @@ pub struct RecognizedWork {
     pub root: PathBuf,
     pub catalog_candidates: Vec<(i32, String)>,
     pub launch_candidates: Vec<PathBuf>,
+    pub launch_candidate: Option<WorkCandidate>,
     pub reason: String,
+}
+
+impl RecognizedWork {
+    pub fn into_importable(self) -> ResolvedWork {
+        let candidate = self
+            .launch_candidate
+            .unwrap_or_else(|| WorkCandidate::new(self.root.clone(), CandidateKind::Folder));
+        let launch_target = (candidate.kind != CandidateKind::Folder)
+            .then(|| self.launch_candidates.first().cloned())
+            .flatten();
+        ResolvedWork {
+            candidate,
+            title: self.title,
+            egs_id: None,
+            distance: 0.0,
+            installation_root: Some(self.root),
+            observed_path: Some(self.candidate.path),
+            launch_target,
+            review_reason: Some(self.reason),
+            catalog_candidates: self.catalog_candidates,
+            launch_candidates: self.launch_candidates,
+        }
+    }
 }
 
 #[mockall::automock]

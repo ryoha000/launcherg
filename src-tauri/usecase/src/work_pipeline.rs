@@ -113,6 +113,15 @@ where
         Ok(deduped.into_iter().map(|r| r.title).collect())
     }
 
+    pub async fn import_without_catalog(&self, candidate: WorkCandidate) -> anyhow::Result<()> {
+        let extractor = self.extractor.clone();
+        let item =
+            tokio::task::spawn_blocking(move || extractor.manual_import(candidate)).await??;
+        let (items, _) = self.protect_existing_registrations(vec![item]).await?;
+        self.persist(&items).await?;
+        Ok(())
+    }
+
     pub(crate) async fn open_candidate_stream(
         &self,
         roots: &[std::path::PathBuf],
@@ -222,7 +231,7 @@ where
                                         "resolved".into(),
                                         path,
                                         Some(title),
-                                        Some(egs_id),
+                                        egs_id,
                                     );
                                     payload.installation_root = r
                                         .installation_root
@@ -278,8 +287,8 @@ where
         let results = enriched
             .into_iter()
             .filter_map(|v| match v {
-                WorkCandidateOrResolvedWork::Candidate(_)
-                | WorkCandidateOrResolvedWork::Recognized(_) => None,
+                WorkCandidateOrResolvedWork::Candidate(_) => None,
+                WorkCandidateOrResolvedWork::Recognized(work) => Some(work.into_importable()),
                 WorkCandidateOrResolvedWork::Resolved(r) => Some(r),
             })
             .collect();
@@ -303,49 +312,100 @@ where
     }
 
     pub(crate) async fn persist(&self, deduped: &[ResolvedWork]) -> anyhow::Result<usize> {
+        if deduped.is_empty() {
+            return Ok(0);
+        }
         // ResolvedWork を WorkRegistrationRequest に変換
-        let requests: Vec<domain::service::work_registration::WorkRegistrationRequest> = deduped
-            .iter()
-            .map(|item| {
-                let item_file_path = item.candidate.path.to_string_lossy().to_string();
-                let path = match item.candidate.kind {
-                    CandidateKind::Exe => Some(RegisterWorkPath::Exe {
-                        exe_path: item_file_path.clone(),
-                    }),
-                    CandidateKind::Shortcut => Some(RegisterWorkPath::Lnk {
-                        lnk_path: item_file_path.clone(),
-                    }),
-                    CandidateKind::Folder | CandidateKind::Other => None,
-                };
+        let requests: Vec<domain::service::work_registration::LocalWorkRegistrationRequest> =
+            deduped
+                .iter()
+                .map(|item| {
+                    let item_file_path = item.candidate.path.to_string_lossy().to_string();
+                    let path = match item.candidate.kind {
+                        CandidateKind::Exe => Some(RegisterWorkPath::Exe {
+                            exe_path: item_file_path.clone(),
+                        }),
+                        CandidateKind::Shortcut => Some(RegisterWorkPath::Lnk {
+                            lnk_path: item_file_path.clone(),
+                        }),
+                        CandidateKind::Folder | CandidateKind::Other => None,
+                    };
 
-                // icon: FromPath/OnlyIfMissing
-                let icon = path.as_ref().map(|p| ImageApply {
-                    strategy: ImageStrategy::Always,
-                    source: ImageSource::FromPath(p.clone()),
-                });
+                    // icon: FromPath/OnlyIfMissing
+                    let icon = path.as_ref().map(|p| ImageApply {
+                        strategy: ImageStrategy::Always,
+                        source: ImageSource::FromPath(p.clone()),
+                    });
 
-                // thumbnail: FromEgs/OnlyIfMissing
-                let thumbnail = Some(ImageApply {
-                    strategy: ImageStrategy::OnlyIfMissing,
-                    source: ImageSource::FromEgs,
-                });
+                    // thumbnail: FromEgs/OnlyIfMissing
+                    let thumbnail = Some(ImageApply {
+                        strategy: ImageStrategy::OnlyIfMissing,
+                        source: ImageSource::FromEgs,
+                    });
 
-                domain::service::work_registration::WorkRegistrationRequest {
-                    keys: vec![UniqueWorkKey::ErogamescapeId(item.egs_id)],
-                    insert: WorkInsert {
-                        title: item.title.clone(),
-                        path,
-                        egs_info: None,
-                        icon,
-                        thumbnail,
-                        parent_pack_dmm_key: None,
-                    },
+                    domain::service::work_registration::LocalWorkRegistrationRequest {
+                        source_path: item.local_key(),
+                        egs_id: item.egs_id,
+                        insert: WorkInsert {
+                            title: item.title.clone(),
+                            path,
+                            egs_info: None,
+                            icon,
+                            thumbnail,
+                            parent_pack_dmm_key: None,
+                        },
+                    }
+                })
+                .collect();
+
+        let results = self.registrar.register_local(requests).await?;
+        anyhow::ensure!(
+            results.len() == deduped.len(),
+            "登録処理から結果が返りませんでした"
+        );
+        for (item, result) in deduped.iter().zip(&results) {
+            let assigned = result.resolved_keys.iter().find_map(|key| match key {
+                UniqueWorkKey::ErogamescapeId(id) => Some(*id),
+                _ => None,
+            });
+            let mut payload = EnrichResultPayload::new(
+                if result.is_new_work {
+                    "imported"
+                } else {
+                    "existing"
                 }
-            })
-            .collect();
-
-        let _ = self.registrar.register(requests).await?;
-        Ok(deduped.len())
+                .into(),
+                item.observed_path
+                    .as_ref()
+                    .unwrap_or(&item.candidate.path)
+                    .to_string_lossy()
+                    .into_owned(),
+                Some(item.title.clone()),
+                assigned,
+            );
+            payload.work_id = Some(result.work_id.value.clone());
+            payload.installation_root = Some(item.local_key());
+            payload.review_reason = if result.is_new_work {
+                item.review_reason.clone().or_else(|| {
+                    (assigned.is_none() && item.egs_id.is_some())
+                        .then(|| "catalog_already_used".into())
+                })
+            } else {
+                None
+            };
+            payload.catalog_candidates = item
+                .catalog_candidates
+                .iter()
+                .map(|(id, title)| format!("{title} (EGS {id})"))
+                .collect();
+            payload.launch_candidates = item
+                .launch_candidates
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            let _ = self.pubsub.notify(PubSubEvent::ScanEnrichResult(payload));
+        }
+        Ok(results.iter().filter(|r| r.is_new_work).count())
     }
 
     /// 自動スキャンは既存の起動先・ユーザーの紐付けを置換しない。
@@ -399,38 +459,46 @@ where
                     .map(scan_path_key)
                     .zip(root_key.as_ref())
                     .is_some_and(|(a, b)| &a == b);
-                same_path || same_root || r.egs_id == Some(item.egs_id)
+                let same_recorded_root = root_key
+                    .as_ref()
+                    .is_some_and(|root| *root == scan_path_key(std::path::Path::new(&r.path)));
+                let same_target = target
+                    .as_ref()
+                    .zip(item.launch_target.as_ref())
+                    .is_some_and(|(a, b)| scan_path_key(a) == scan_path_key(b));
+                same_path || same_root || same_recorded_root || same_target
             });
             if let Some((registration, existing_target)) = collision {
-                if registration.egs_id == Some(item.egs_id)
-                    && existing_target
-                        .as_deref()
-                        .zip(item.launch_target.as_deref())
-                        .is_some_and(|(a, b)| scan_path_key(a) == scan_path_key(b))
+                let reason = if item.egs_id.is_some() && registration.egs_id != item.egs_id {
+                    Some("existing_catalog_conflict")
+                } else if item
+                    .launch_target
+                    .as_ref()
+                    .zip(existing_target.as_ref())
+                    .is_some_and(|(a, b)| scan_path_key(a) != scan_path_key(b))
                 {
-                    continue;
-                }
-                // 同一作品の既存登録も、起動先の変更は確認待ちにする。
-                let reason = if registration.egs_id == Some(item.egs_id) {
-                    "existing_launch_preserved"
+                    Some("existing_launch_preserved")
                 } else {
-                    "existing_catalog_conflict"
+                    None
                 };
                 let mut payload = EnrichResultPayload::new(
-                    "existing_conflict".into(),
+                    "existing".into(),
                     source.to_string_lossy().into_owned(),
-                    Some(item.title.clone()),
-                    Some(item.egs_id),
+                    Some(registration.title.clone()),
+                    registration.egs_id,
                 );
-                payload.review_reason = Some(reason.into());
-                payload.installation_root = item
-                    .installation_root
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned());
-                payload.catalog_candidates = vec![format!("既存登録: {}", registration.title)];
-                payload.launch_candidates =
-                    vec![item.candidate.path.to_string_lossy().into_owned()];
+                payload.work_id = Some(registration.work_id.value.clone());
+                payload.review_reason = reason.map(str::to_owned);
+                payload.installation_root = Some(item.local_key());
+                if reason.is_some() {
+                    payload.catalog_candidates = vec![format!("今回の判定: {}", item.title)];
+                    payload.launch_candidates =
+                        vec![item.candidate.path.to_string_lossy().into_owned()];
+                }
                 let _ = self.pubsub.notify(PubSubEvent::ScanEnrichResult(payload));
+                if reason.is_none() {
+                    continue;
+                }
                 review_paths.insert(source.to_string_lossy().into_owned());
                 review_paths.insert(item.candidate.path.to_string_lossy().into_owned());
             } else {
@@ -484,8 +552,10 @@ where
         let mut uniq_egs: Vec<i32> = Vec::new();
         let mut seen_egs: HashSet<i32> = HashSet::new();
         for it in deduped.iter() {
-            if seen_egs.insert(it.egs_id) {
-                uniq_egs.push(it.egs_id);
+            if let Some(id) = it.egs_id {
+                if seen_egs.insert(id) {
+                    uniq_egs.push(id);
+                }
             }
         }
 
@@ -507,7 +577,7 @@ where
         let mut tasks: Vec<WorkLinkTask> = Vec::new();
         let mut seen_work: HashSet<String> = HashSet::new();
         for item in deduped.iter() {
-            if let Some(wid) = egs_to_work.get(&item.egs_id) {
+            if let Some(wid) = item.egs_id.and_then(|id| egs_to_work.get(&id)) {
                 if !seen_work.insert(wid.value.clone()) {
                     continue;
                 }

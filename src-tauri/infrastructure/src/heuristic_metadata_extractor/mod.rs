@@ -314,7 +314,8 @@ impl HeuristicMetadataExtractor {
             .iter()
             .flat_map(|(_, matches)| matches.iter().map(|(_, score)| *score))
             .fold(0.0f32, f32::max);
-        let threshold = if max_score >= 1.0 { 0.99 } else { max_score };
+        // 完全一致を優先し、版の省略候補があるだけでは通常版の一致を拒否しない。
+        let threshold = max_score;
         let mut intersection: Option<HashSet<i32>> = None;
         let mut games = HashMap::new();
         for (_, matches) in &found {
@@ -347,34 +348,49 @@ impl HeuristicMetadataExtractor {
             catalog = games.values().cloned().collect();
         }
         catalog.sort_by_key(|g| g.id);
-        let title = catalog
-            .first()
-            .map(|g| g.gamename.clone())
-            .unwrap_or_else(|| {
-                installation
-                    .as_ref()
-                    .and_then(|i| {
-                        if i.root.file_name().is_some_and(|n| {
-                            n.eq_ignore_ascii_case("data") || n.eq_ignore_ascii_case("bin")
-                        }) {
-                            i.root.parent().and_then(|p| p.file_name())
-                        } else {
-                            i.root.file_name()
-                        }
-                    })
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            });
+        let local_title = || {
+            if !helper
+                && !shortcut.is_empty()
+                && !generic_executable_name(shortcut)
+                && !looks_like_generated_name(shortcut)
+            {
+                return clean_shortcut(shortcut);
+            }
+            if let Some(name) = &metadata.installed_product_name {
+                return name.clone();
+            }
+            installation
+                .as_ref()
+                .and_then(|i| {
+                    if i.root.file_name().is_some_and(|n| {
+                        ["data", "bin", "image", "images", "resource", "resources"]
+                            .iter()
+                            .any(|folder| n.eq_ignore_ascii_case(folder))
+                    }) {
+                        i.root.parent().and_then(|p| p.file_name())
+                    } else {
+                        i.root.file_name()
+                    }
+                })
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| stem.to_owned())
+        };
+        let fallback_title = local_title();
+        let title = if catalog.len() == 1 {
+            catalog[0].gamename.clone()
+        } else {
+            fallback_title.clone()
+        };
         diagnostic.reason = if ids.is_empty() && !games.is_empty() {
             "conflicting_evidence"
         } else if ids.len() > 1 {
             "ambiguous_title"
-        } else if max_score < 1.0 {
+        } else if max_score < 1.0 && (installation.is_none() || max_score < 0.9) {
             "no_full_title_evidence"
         } else {
             "recognized"
         };
-        if ids.len() == 1 && max_score >= 1.0 {
+        if ids.len() == 1 && (max_score >= 1.0 || installation.is_some() && max_score >= 0.9) {
             let game = &games[ids.iter().next().unwrap()];
             let sources = found
                 .iter()
@@ -409,12 +425,40 @@ impl HeuristicMetadataExtractor {
         }
         match installation {
             Some(install) => {
+                // カタログが曖昧でも、既に検証できた起動先を取り込みに使う。
+                // 複数の起動先や未検証の引数がある場合も、作品そのものは登録する。
+                let launch_verified = !unavailable_launch
+                    && install.launch_candidates.len() == 1
+                    && (!has_arguments
+                        || original_target == metadata.target
+                            && (self_argument || safe_menu_arguments && menu_title_matches));
+                if !launch_verified
+                    && matches!(
+                        diagnostic.reason,
+                        "ambiguous_title" | "no_full_title_evidence" | "recognized"
+                    )
+                {
+                    diagnostic.reason = if unavailable_launch {
+                        "unavailable_launch_target"
+                    } else if install.launch_candidates.len() != 1 {
+                        "ambiguous_launch_target"
+                    } else {
+                        "unverified_launcher_arguments"
+                    };
+                }
                 WorkCandidateOrResolvedWork::Recognized(domain::scan::RecognizedWork {
                     candidate,
-                    title,
+                    title: if diagnostic.reason == "conflicting_evidence"
+                        || diagnostic.reason == "conflicting_title_variant"
+                    {
+                        fallback_title
+                    } else {
+                        title
+                    },
                     root: install.root,
                     catalog_candidates: catalog.into_iter().map(|g| (g.id, g.gamename)).collect(),
                     launch_candidates: install.launch_candidates,
+                    launch_candidate: launch_verified.then_some(launch_candidate),
                     reason: diagnostic.reason.to_owned(),
                 })
             }
@@ -447,6 +491,10 @@ fn generic_executable_name(name: &str) -> bool {
             "nw",
         ]
         .contains(&name.as_str())
+}
+
+fn looks_like_generated_name(name: &str) -> bool {
+    name.len() >= 32 && name.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
 fn has_packaging_note(name: &str) -> bool {
@@ -485,6 +533,61 @@ fn clean_shortcut(name: &str) -> String {
 }
 
 impl MetadataExtractor for HeuristicMetadataExtractor {
+    fn manual_import(&self, candidate: WorkCandidate) -> anyhow::Result<ResolvedWork> {
+        anyhow::ensure!(
+            matches!(candidate.kind, CandidateKind::Exe | CandidateKind::Shortcut),
+            "実行ファイルまたはショートカットを選択してください"
+        );
+        let metadata = self.metadata.read(&candidate)?.ok_or_else(|| {
+            anyhow::anyhow!("起動先の実行ファイルが見つからないか、実行形式を確認できません")
+        })?;
+        let path = metadata
+            .target
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_lowercase();
+        anyhow::ensure!(
+            ![
+                "\\windows\\installer\\",
+                "\\windows\\system32\\",
+                "\\windows\\syswow64\\"
+            ]
+            .iter()
+            .any(|p| path.contains(p)),
+            "Windowsのシステム項目は登録できません"
+        );
+        let filename = metadata
+            .target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        anyhow::ensure!(
+            !installation::is_helper(filename)
+                && !installation::is_helper(&metadata.file_description),
+            "補助ツールではなくゲーム本体を選択してください"
+        );
+        let name = candidate
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let title = if generic_executable_name(name) || looks_like_generated_name(name) {
+            metadata
+                .target
+                .parent()
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| name.into())
+        } else {
+            clean_shortcut(name)
+        };
+        let mut work = ResolvedWork::new(candidate.clone(), title, 0, 0.0);
+        work.egs_id = None;
+        work.observed_path = Some(candidate.path);
+        work.launch_target = Some(metadata.target);
+        Ok(work)
+    }
+
     fn launch_target(&self, candidate: &WorkCandidate) -> Option<std::path::PathBuf> {
         self.metadata
             .read(candidate)

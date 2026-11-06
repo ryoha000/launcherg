@@ -1,7 +1,10 @@
+import type { Readable } from 'svelte/store'
 import type { WorkPathInput } from '@/lib/command'
 import type { AllGameCacheOne } from '@/lib/types'
 import { createMutation, createQuery } from '@tanstack/svelte-query'
-import { commandCopyExtensionForDevelopment, commandGetIntegrationActivity, commandOpenUrl, commandRegisterWorkFromPath, commandRetryInstallation, commandSetupNativeMessagingHost } from '@/lib/command'
+import { derived } from 'svelte/store'
+import { commandCopyExtensionForDevelopment, commandGetGameCandidates, commandGetIntegrationActivity, commandOpenUrl, commandRegisterLocalWork, commandRegisterWorkFromPath, commandRetryInstallation, commandSetupNativeMessagingHost, commandUpdateWorkCatalog } from '@/lib/command'
+
 import { queryClient } from '@/lib/data/queryClient'
 import { queryKeys } from '@/lib/data/queryKeys'
 import { registerErogamescapeInformations } from '@/lib/registerErogamescapeInformations'
@@ -28,5 +31,30 @@ export function useRegisterGameMutation() {
     await commandRegisterWorkFromPath(input)
     await registerErogamescapeInformations()
     await sidebarWorks.refetch()
+  } })
+}
+
+export function useGameCandidatesQuery(path: Readable<string>) {
+  return createQuery(derived(path, value => ({
+    queryKey: queryKeys.gameCandidates.byPath(value),
+    queryFn: () => commandGetGameCandidates(value),
+    enabled: !!value,
+  })))
+}
+
+export function useRegisterLocalGameMutation() {
+  return createMutation({ mutationFn: commandRegisterLocalWork, onSuccess: async () => {
+    await sidebarWorks.refetch()
+    await queryClient.invalidateQueries({ queryKey: queryKeys.workDetails.all() })
+  } })
+}
+
+export function useUpdateWorkCatalogMutation() {
+  return createMutation({ mutationFn: async (input: { workId: string, gameCache: AllGameCacheOne }) => {
+    await commandUpdateWorkCatalog(input.workId, input.gameCache)
+    await registerErogamescapeInformations()
+  }, onSuccess: async () => {
+    await sidebarWorks.refetch()
+    await queryClient.invalidateQueries({ queryKey: queryKeys.workDetails.all() })
   } })
 }

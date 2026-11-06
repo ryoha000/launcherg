@@ -131,10 +131,12 @@ fn diagnose(
             "path": input_path, "matched": false, "recognized": true,
             "title": work.title, "catalogCandidates": work.catalog_candidates,
             "launchCandidates": work.launch_candidates, "installationRoot": work.root,
+            "launchPath": work.launch_candidate.as_ref().map(|c| &c.path), "importable": true,
         }),
         WorkCandidateOrResolvedWork::Resolved(work) => serde_json::json!({
             "path": input_path, "launchPath": work.candidate.path, "matched": true, "recognized": true,
             "egsId": work.egs_id, "title": work.title, "score": work.distance,
+            "installationRoot": work.installation_root, "importable": true,
         }),
     };
     result["pathExists"] = exists.into();

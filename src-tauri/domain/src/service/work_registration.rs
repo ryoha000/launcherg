@@ -84,10 +84,29 @@ pub struct WorkRegistrationResult {
     pub is_new_work: bool,
 }
 
+/// ローカル取り込みは保存先を識別子にし、カタログは任意の補助情報として扱う。
+#[derive(Clone, Debug)]
+pub struct LocalWorkRegistrationRequest {
+    pub source_path: String,
+    pub egs_id: Option<i32>,
+    pub insert: WorkInsert,
+}
+
 /// Work 登録サービス（単一API・バッチ対応）
 #[trait_variant::make(Send)]
 #[mockall::automock]
 pub trait WorkRegistrationService {
+    async fn update_catalog(
+        &self,
+        work_id: StrId<Work>,
+        egs_id: i32,
+        title: String,
+        thumbnail_url: String,
+    ) -> anyhow::Result<()>;
+    async fn register_local(
+        &self,
+        requests: Vec<LocalWorkRegistrationRequest>,
+    ) -> anyhow::Result<Vec<WorkRegistrationResult>>;
     /// Work を登録（バッチ対応、N+1回避）
     async fn register(
         &self,

@@ -20,6 +20,11 @@ tasks:
     description: DBを変更せずフォルダや登録済みパスのゲーム判定を確認
     cmds:
       - cargo run -p infrastructure --example diagnose_scan -- {{.CLI_ARGS}}
+  verify:local-import:
+    dir: src-tauri
+    description: 閉じたDBスナップショットの隔離コピーで取り込みと既存登録の保持を検証
+    cmds:
+      - cargo run -p infrastructure --example verify_local_import -- {{.CLI_ARGS}}
   check:browser-extension:auto-sync:
     description: ローカル模擬サイトのページ表示だけで実Host・隔離DBまで自動同期を検証
     cmds:

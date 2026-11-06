@@ -7,12 +7,13 @@
   import ImportManually from '@/components/Sidebar/ImportManually.svelte'
   import Button from '@/components/UI/Button.svelte'
   import Modal from '@/components/UI/Modal.svelte'
-  import { useIntegrationActivityQuery, useOpenUrlMutation, useRegisterGameMutation } from '@/lib/data/queries/integrationActivity'
+  import { useIntegrationActivityQuery, useOpenUrlMutation, useRegisterGameMutation, useRegisterLocalGameMutation } from '@/lib/data/queries/integrationActivity'
   import { gameAdd, purchaseLibraryUrl } from '@/store/gameAdd'
 
   const activity = useIntegrationActivityQuery()
   const openUrl = useOpenUrlMutation()
   const register = useRegisterGameMutation()
+  const registerLocal = useRegisterLocalGameMutation()
   let folder = $state(false)
   let manual = $state(false)
   let setup = $state(false)
@@ -44,6 +45,14 @@
     setup = false
     error = ''
     gameAdd.set({})
+  }
+  async function importWithoutCatalog(path: string) {
+    error = ''
+    try {
+      await get(registerLocal).mutateAsync(path.toLowerCase().endsWith('.exe') ? { type: 'exe', exePath: path } : { type: 'lnk', lnkPath: path })
+      manual = false
+    }
+    catch (cause) { error = String(cause) }
   }
 </script>
 
@@ -96,4 +105,4 @@
   </div>
 </Modal>
 <ImportAutomatically bind:isOpen={folder} />
-<ImportManually bind:isOpen={manual} onconfirm={importManually} oncancel={() => manual = false} errorMessage={error} busy={$register.isPending} />
+<ImportManually bind:isOpen={manual} allowWithoutCatalog onconfirmWithoutCatalog={importWithoutCatalog} onconfirm={importManually} oncancel={() => manual = false} errorMessage={error} busy={$register.isPending || $registerLocal.isPending} />

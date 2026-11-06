@@ -215,7 +215,7 @@
       <Layout>
         <Router {routes} hooks={{ post: routeLoaded }} />
       </Layout>
+      <ImportDropFiles />
     </QueryClientProvider>
   {/await}
-  <ImportDropFiles />
 </main>

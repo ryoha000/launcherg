@@ -74,6 +74,6 @@
       />
     </div>
     <ElapsedTimeLabel value={progress.elapsedSeconds} />
-    <ScanReviewList reviews={progress.reviews} />
+    <ScanReviewList reviews={progress.reviews} onopen={onclose} />
   </div>
 </ModalBase>

@@ -16,6 +16,9 @@ pub struct LocalWorkRegistration {
 #[trait_variant::make(Send)]
 #[mockall::automock]
 pub trait WorkRepository {
+    async fn find_work_id_by_local_source(&mut self, source: &str) -> Result<Option<StrId<Work>>>;
+    async fn insert_local_source(&mut self, work_id: StrId<Work>, source: &str) -> Result<()>;
+    async fn update_title(&mut self, work_id: StrId<Work>, title: &str) -> Result<()>;
     async fn list_local_registrations(&mut self) -> Result<Vec<LocalWorkRegistration>>;
     async fn upsert(&mut self, new_work: &NewWork) -> Result<StrId<Work>>;
     async fn find_by_title(&mut self, title: &str) -> Result<Option<Work>>;

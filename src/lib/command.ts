@@ -49,6 +49,14 @@ export async function commandRegisterWorkFromPath(arg: {
   return await invoke<void>('register_work_from_path', arg)
 }
 
+export async function commandRegisterLocalWork(path: WorkPathInput) {
+  return await invoke<void>('register_local_work', { path })
+}
+
+export async function commandUpdateWorkCatalog(workId: string, gameCache: AllGameCacheOne) {
+  return await invoke<void>('update_work_catalog', { workId, gameCache })
+}
+
 export async function commandGetDefaultImportDirs() {
   return await invoke<string[]>('get_default_import_dirs', {})
 }

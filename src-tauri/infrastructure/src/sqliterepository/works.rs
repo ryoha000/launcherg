@@ -18,12 +18,69 @@ use crate::sqliterepository::{
 };
 
 impl WorkRepository for RepositoryImpl<Work> {
+    async fn update_title(&mut self, work_id: StrId<Work>, title: &str) -> anyhow::Result<()> {
+        let title = title.to_owned();
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    sqlx::query(
+                        "UPDATE works SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    )
+                    .bind(title)
+                    .bind(work_id.value)
+                    .execute(conn)
+                    .await?;
+                    Ok(())
+                })
+            })
+            .await
+    }
+    async fn find_work_id_by_local_source(
+        &mut self,
+        source: &str,
+    ) -> anyhow::Result<Option<StrId<Work>>> {
+        let source = source.to_owned();
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let id: Option<(String,)> = sqlx::query_as(
+                        "SELECT work_id FROM work_local_sources WHERE source_path = ?",
+                    )
+                    .bind(source)
+                    .fetch_optional(conn)
+                    .await?;
+                    Ok(id.map(|(id,)| StrId::new(id)))
+                })
+            })
+            .await
+    }
+    async fn insert_local_source(
+        &mut self,
+        work_id: StrId<Work>,
+        source: &str,
+    ) -> anyhow::Result<()> {
+        let source = source.to_owned();
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    sqlx::query(
+                        "INSERT INTO work_local_sources (source_path, work_id) VALUES (?, ?)",
+                    )
+                    .bind(source)
+                    .bind(work_id.value)
+                    .execute(conn)
+                    .await?;
+                    Ok(())
+                })
+            })
+            .await
+    }
     async fn list_local_registrations(
         &mut self,
     ) -> anyhow::Result<Vec<domain::repository::works::LocalWorkRegistration>> {
         let rows: Vec<(String, String, Option<i32>, String)> = self.executor.with_conn(|conn| {
             Box::pin(async move {
-                Ok(sqlx::query_as("SELECT w.id, w.title, m.erogamescape_id, p.path FROM works w JOIN (SELECT work_id, original_path AS path FROM work_installs UNION SELECT work_id, lnk_path AS path FROM work_lnks) p ON p.work_id = w.id LEFT JOIN work_erogamescape_map m ON m.work_id = w.id ORDER BY w.id, p.path").fetch_all(conn).await?)
+                Ok(sqlx::query_as("SELECT w.id, w.title, m.erogamescape_id, p.path FROM works w JOIN (SELECT work_id, original_path AS path FROM work_installs UNION SELECT work_id, lnk_path AS path FROM work_lnks UNION SELECT work_id, source_path AS path FROM work_local_sources) p ON p.work_id = w.id LEFT JOIN work_erogamescape_map m ON m.work_id = w.id ORDER BY w.id, p.path").fetch_all(conn).await?)
             })
         }).await?;
         Ok(rows

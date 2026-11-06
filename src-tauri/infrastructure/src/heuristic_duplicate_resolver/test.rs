@@ -1,110 +1,55 @@
-use crate::heuristic_duplicate_resolver::HeuristicDuplicateResolver;
-use domain::scan::{CandidateKind, DuplicateResolver, ResolvedWork, WorkCandidate};
+use super::*;
+use domain::scan::WorkCandidate;
+use std::path::PathBuf;
 
-fn rw(path: &str, title: &str, egs_id: i32) -> ResolvedWork {
-    rwd(path, title, egs_id, 0.5)
+fn item(root: &str, file: &str, id: Option<i32>, score: f32) -> ResolvedWork {
+    let root = PathBuf::from(root);
+    let mut work = ResolvedWork::new(
+        WorkCandidate::new(root.join(file), CandidateKind::Exe),
+        format!("作品{id:?}"),
+        id.unwrap_or(0),
+        score,
+    );
+    work.egs_id = id;
+    work.launch_target = Some(root.join(file));
+    work.installation_root = Some(root);
+    work
 }
 
-fn rwd(path: &str, title: &str, egs_id: i32, distance: f32) -> ResolvedWork {
-    ResolvedWork {
-        installation_root: None,
-        observed_path: None,
-        launch_target: None,
-        candidate: WorkCandidate {
-            path: std::path::PathBuf::from(path),
-            kind: CandidateKind::Exe,
-        },
-        title: title.to_string(),
-        egs_id,
-        distance,
+#[test]
+fn resolve_カタログが同じでも保存先が異なれば統合しない() {
+    for ids in [[Some(1), Some(1)], [None, None], [Some(1), None]] {
+        let result = HeuristicDuplicateResolver.resolve(vec![
+            item("C:/games/A", "a.exe", ids[0], 1.0),
+            item("C:/games/B", "b.exe", ids[1], 1.0),
+        ]);
+        assert_eq!(result.len(), 2);
     }
 }
 
 #[test]
-fn 単一要素はそのまま返す() {
-    let sut = HeuristicDuplicateResolver;
-    let input = vec![rw("C:/games/pieces/pieces.exe", "pieces", 100)];
-    let out = sut.resolve(input.clone());
-    assert_eq!(out, input);
+fn resolve_同じ保存先の発見経路をまとめて完全一致を優先する() {
+    let inputs = vec![
+        item("C:/games/A", "a.exe", Some(1), 1.0),
+        item("c:/GAMES/a", "b.exe", Some(2), 0.95),
+        item("C:/games/A", "c.exe", None, 0.0),
+    ];
+    for rows in [inputs.clone(), inputs.into_iter().rev().collect()] {
+        let result = HeuristicDuplicateResolver.resolve(rows);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].egs_id, Some(1));
+    }
 }
 
 #[test]
-fn 異なるegs_idは各グループから1件ずつ返る() {
-    let sut = HeuristicDuplicateResolver;
-    let input = vec![
-        rw("C:/games/a/title.exe", "title", 100),
-        rw("C:/games/b/title.exe", "title", 200),
-    ];
-    let out = sut.resolve(input);
-    // ユニーク egs_id 数だけ返る
-    assert_eq!(out.len(), 2);
-    // それぞれの egs_id を含む
-    let mut ids: Vec<i32> = out.iter().map(|r| r.egs_id).collect();
-    ids.sort();
-    assert_eq!(ids, vec![100, 200]);
-}
-
-#[test]
-fn ignore語が現ベストに含まれると挑戦者を採用() {
-    // a = setup（IGNORE語）, b = 正常名 → b を採用
-    let sut = HeuristicDuplicateResolver;
-    let input = vec![
-        rw("C:/tools/setup.exe", "pieces", 100),
-        rw("C:/games/pieces/pieces.exe", "pieces", 100),
-    ];
-    let out = sut.resolve(input);
-    assert_eq!(out.len(), 1);
-    assert!(out[0].candidate.path.ends_with("pieces.exe"));
-}
-
-#[test]
-fn ignore語が挑戦者に含まれると現ベスト維持() {
-    // a = 正常名, b = setup（IGNORE語） → a を維持
-    let sut = HeuristicDuplicateResolver;
-    let input = vec![
-        rw("C:/games/pieces/pieces.exe", "pieces", 100),
-        rw("C:/tools/setup.exe", "pieces", 100),
-    ];
-    let out = sut.resolve(input);
-    assert_eq!(out.len(), 1);
-    assert!(out[0].candidate.path.ends_with("pieces.exe"));
-}
-
-#[test]
-fn should_update語が挑戦者に含まれると採用() {
-    // a = title, b = title64（SHOULD_UPDATE） → b を採用
-    let sut = HeuristicDuplicateResolver;
-    let input = vec![
-        rw("C:/games/title/title.exe", "title", 100),
-        rw("C:/games/title/title64.exe", "title", 100),
-    ];
-    let out = sut.resolve(input);
-    assert_eq!(out.len(), 1);
-    assert!(out[0].candidate.path.ends_with("title64.exe"));
-}
-
-#[test]
-fn タイトル距離でより近いものを選ぶ() {
-    // a = piecesx, b = pieces → b の方がタイトルに近い
-    let sut = HeuristicDuplicateResolver;
-    let input = vec![
-        rwd("C:/games/pieces/piecesx.exe", "pieces", 100, 0.7),
-        rwd("C:/games/pieces/pieces.exe", "pieces", 100, 0.9),
-    ];
-    let out = sut.resolve(input);
-    assert_eq!(out.len(), 1);
-    assert!(out[0].candidate.path.ends_with("pieces.exe"));
-}
-
-#[test]
-fn 空のファイル名キーが混在してもパニックしない() {
-    // a = ルートパスで file_stem 取得不能、b = 正常 → b を選ぶ
-    let sut = HeuristicDuplicateResolver;
-    let input = vec![
-        rwd("C:/", "pieces", 100, 0.1),
-        rwd("C:/games/pieces/pieces.exe", "pieces", 100, 0.9),
-    ];
-    let out = sut.resolve(input);
-    assert_eq!(out.len(), 1);
-    assert!(out[0].candidate.path.ends_with("pieces.exe"));
+fn resolve_同じ保存先で同程度の候補が競合しても本体を残す() {
+    let result = HeuristicDuplicateResolver.resolve(vec![
+        item("C:/games/A", "a.exe", Some(1), 1.0),
+        item("C:/games/A", "b.exe", Some(2), 1.0),
+    ]);
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].egs_id, None);
+    assert_eq!(result[0].title, "A");
+    assert_eq!(result[0].catalog_candidates.len(), 2);
+    assert!(result[0].launch_target.is_some());
 }

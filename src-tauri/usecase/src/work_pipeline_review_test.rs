@@ -47,8 +47,8 @@ async fn protect_existing_registrations_同じ保存先の別作品と既存起�
             incoming_id: 1,
             root: r"D:\game\A",
             source: r"D:\game\A\Main.exe",
-            accepted: 0,
-            reason: Some("existing_launch_preserved"),
+            accepted: 1,
+            reason: None,
         },
         Case {
             incoming_id: 2,
@@ -130,6 +130,10 @@ async fn enrich_本体認識済みの確認待ちを通知して探索済みキ�
             root: r"C:\game\Same".into(),
             catalog_candidates: vec![(1, "同名のゲーム".into()), (2, "同名のゲーム".into())],
             launch_candidates: vec![r"C:\game\Same\Main.exe".into()],
+            launch_candidate: Some(WorkCandidate::new(
+                r"C:\game\Same\Main.exe".into(),
+                CandidateKind::Exe,
+            )),
             reason: "ambiguous_title".into(),
         }))
     });
@@ -150,7 +154,9 @@ async fn enrich_本体認識済みの確認待ちを通知して探索済みキ�
             CandidateKind::Exe,
         )]))
         .await;
-    assert!(resolved.is_empty());
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].egs_id, None);
+    assert_eq!(resolved[0].candidate.kind, CandidateKind::Exe);
     assert!(explored.is_empty());
     assert_eq!(count, 1);
     assert!(events.0.lock().unwrap().iter().any(|e| matches!(e, PubSubEvent::ScanEnrichResult(p) if p.status == "recognized" && p.egs_id.is_none() && p.catalog_candidates.len() == 2 && p.launch_candidates.len() == 1)));

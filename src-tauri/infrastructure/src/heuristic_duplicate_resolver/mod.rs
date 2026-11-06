@@ -1,112 +1,56 @@
-use domain::scan::{DuplicateResolver, ResolvedWork};
+use domain::scan::{CandidateKind, DuplicateResolver, ResolvedWork};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct HeuristicDuplicateResolver;
 
-impl HeuristicDuplicateResolver {
-    const IGNORE_WORD_WHEN_CONFLICT: [&'static str; 29] = [
-        "設定",
-        "チェック",
-        "インスト",
-        "削除",
-        "ファイル",
-        "ください",
-        "下さい",
-        "マニュアル",
-        "アップデート",
-        "システム",
-        "check",
-        "setting",
-        "config",
-        "update",
-        "inst",
-        "tool",
-        "support",
-        "setup",
-        "unins",
-        "define",
-        "bhvc",
-        "bootstrap",
-        "file",
-        "exhibit",
-        "ihs",
-        "launcher",
-        "syscfg",
-        "updchk",
-        "acmp",
-    ];
-    const SHOULD_UPDATE_WORD_WHEN_CONFLICT: [&'static str; 6] =
-        ["adv", "64", "cmvs", "bgi", "実行", "起動"];
-
-    fn grouping_key(item: &ResolvedWork) -> i32 {
-        item.egs_id
-    }
-
-    fn better(a_text: &str, b_text: &str, a_distance: f32, b_distance: f32) -> bool {
-        // returns true if b is better than a
-        let mut must_update = false;
-        let mut not_must_update = false;
-        for w in Self::IGNORE_WORD_WHEN_CONFLICT {
-            if a_text.contains(w) {
-                must_update = true;
-                break;
-            }
-            if b_text.contains(w) {
-                not_must_update = true;
-                break;
-            }
-        }
-        for w in Self::SHOULD_UPDATE_WORD_WHEN_CONFLICT {
-            if a_text.contains(w) {
-                not_must_update = true;
-                break;
-            }
-            if b_text.contains(w) {
-                must_update = true;
-                break;
-            }
-        }
-        if must_update && !not_must_update {
-            return true;
-        }
-        if !not_must_update {
-            if a_distance < b_distance {
-                return true;
-            }
-        }
-        false
-    }
-}
-
 impl DuplicateResolver for HeuristicDuplicateResolver {
     fn resolve(&self, items: Vec<ResolvedWork>) -> Vec<ResolvedWork> {
-        use std::collections::HashMap;
-        let mut groups: HashMap<i32, Vec<ResolvedWork>> = HashMap::new();
-        for it in items {
-            groups.entry(Self::grouping_key(&it)).or_default().push(it);
+        let mut groups: BTreeMap<String, Vec<ResolvedWork>> = BTreeMap::new();
+        for item in items {
+            groups.entry(item.local_key()).or_default().push(item);
         }
-        let mut out: Vec<ResolvedWork> = Vec::new();
-        for (_key, mut vec) in groups.into_iter() {
-            // key(erogamescape id) に対して、得られた resolved_work が1つならそれをそのまま返す
-            if vec.len() == 1 {
-                out.push(vec.pop().unwrap());
-                continue;
-            }
-
-            // 複数ある場合は、キーワードとタイトルの距離を比較して最適なものを選択
-            let mut best_idx: usize = 0;
-            let mut best_path = vec[0].candidate.path.to_string_lossy().to_string();
-            let mut best_distance: f32 = vec[0].distance;
-            for (idx, item) in vec.iter().enumerate().skip(1) {
-                let path = item.candidate.path.to_string_lossy().to_string();
-                if Self::better(&best_path, &path, best_distance, item.distance) {
-                    best_idx = idx;
-                    best_path = path;
-                    best_distance = item.distance;
+        groups
+            .into_values()
+            .map(|mut group| {
+                // 同じ保存先では、カタログの確度と検証済みの起動先を優先する。
+                // 最後のパス比較で、並列スキャンの完了順に結果が依存しないようにする。
+                group.sort_by(|a, b| {
+                    b.distance
+                        .total_cmp(&a.distance)
+                        .then_with(|| b.egs_id.is_some().cmp(&a.egs_id.is_some()))
+                        .then_with(|| {
+                            (a.candidate.kind == CandidateKind::Folder)
+                                .cmp(&(b.candidate.kind == CandidateKind::Folder))
+                        })
+                        .then_with(|| {
+                            (b.candidate.kind == CandidateKind::Shortcut)
+                                .cmp(&(a.candidate.kind == CandidateKind::Shortcut))
+                        })
+                        .then_with(|| a.candidate.path.cmp(&b.candidate.path))
+                });
+                let top_ids: BTreeSet<_> = group
+                    .iter()
+                    .filter(|w| w.distance == group[0].distance)
+                    .filter_map(|w| w.egs_id)
+                    .collect();
+                let catalogs: BTreeSet<_> = group
+                    .iter()
+                    .filter_map(|w| w.egs_id.map(|id| (id, w.title.clone())))
+                    .chain(group.iter().flat_map(|w| w.catalog_candidates.clone()))
+                    .collect();
+                let mut best = group.remove(0);
+                if top_ids.len() > 1 {
+                    best.egs_id = None;
+                    best.review_reason = Some("conflicting_evidence".into());
+                    best.catalog_candidates = catalogs.into_iter().collect();
+                    if let Some(name) = best.installation_root.as_ref().and_then(|p| p.file_name())
+                    {
+                        best.title = name.to_string_lossy().into_owned();
+                    }
                 }
-            }
-            out.push(vec.swap_remove(best_idx));
-        }
-        out
+                best
+            })
+            .collect()
     }
 }
 

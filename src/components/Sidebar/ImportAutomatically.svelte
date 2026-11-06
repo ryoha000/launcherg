@@ -89,7 +89,7 @@
     onconfirm={handleConfirm}
   >
     <div class='space-y-8'>
-      <ScanReviewList reviews={progress().reviews} />
+      <ScanReviewList reviews={progress().reviews} onopen={closeDialog} />
       <div class='space-y-4'>
         <div class='text-(h4 text-primary) font-medium'>
           ゲームを探すフォルダ

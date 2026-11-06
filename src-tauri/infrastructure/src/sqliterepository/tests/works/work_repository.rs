@@ -12,6 +12,59 @@ use domain::repository::{
 use domain::works::{NewDlsiteWork, NewDmmWork, NewWork, NewWorkLike};
 
 #[tokio::test]
+async fn find_work_id_by_local_source_未登録と登録済みを区別する() {
+    let db = TestDatabase::new().await.unwrap();
+    let mut repo = db.sqlite_repository().work();
+    let id = repo
+        .upsert(&NewWork::new("ローカル作品".into()))
+        .await
+        .unwrap();
+    repo.insert_local_source(id.clone(), "c:\\games\\a")
+        .await
+        .unwrap();
+    for (source, expected) in [("c:\\games\\a", Some(id)), ("c:\\games\\b", None)] {
+        assert_eq!(
+            repo.find_work_id_by_local_source(source).await.unwrap(),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn insert_local_source_他作品への移動を拒否し削除時に追従する() {
+    let db = TestDatabase::new().await.unwrap();
+    let mut repo = db.sqlite_repository().work();
+    let first = repo.upsert(&NewWork::new("A".into())).await.unwrap();
+    let second = repo.upsert(&NewWork::new("B".into())).await.unwrap();
+    repo.insert_local_source(first.clone(), "source")
+        .await
+        .unwrap();
+    assert!(repo.insert_local_source(second, "source").await.is_err());
+    assert_eq!(repo.list_local_registrations().await.unwrap().len(), 1);
+    repo.delete(first).await.unwrap();
+    assert!(repo
+        .find_work_id_by_local_source("source")
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn update_title_指定作品だけ変更する() {
+    let db = TestDatabase::new().await.unwrap();
+    let mut repo = db.sqlite_repository().work();
+    let first = repo.upsert(&NewWork::new("A".into())).await.unwrap();
+    let second = repo.upsert(&NewWork::new("B".into())).await.unwrap();
+    repo.update_title(first.clone(), "変更後").await.unwrap();
+    assert_eq!(
+        repo.find_by_title("変更後").await.unwrap().unwrap().id,
+        first
+    );
+    assert_eq!(repo.find_by_title("B").await.unwrap().unwrap().id, second);
+    assert!(repo.find_by_title("A").await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn work_upsert_and_find_by_title_正常系() {
     let test_db = TestDatabase::new().await.unwrap();
     let repo = test_db.sqlite_repository();

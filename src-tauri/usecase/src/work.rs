@@ -197,4 +197,16 @@ where
         let _ = self.registrar.register(vec![req]).await?;
         Ok(())
     }
+
+    pub async fn update_catalog(
+        &self,
+        work_id: String,
+        egs_id: i32,
+        title: String,
+        thumbnail_url: String,
+    ) -> anyhow::Result<()> {
+        self.registrar
+            .update_catalog(domain::StrId::new(work_id), egs_id, title, thumbnail_url)
+            .await
+    }
 }

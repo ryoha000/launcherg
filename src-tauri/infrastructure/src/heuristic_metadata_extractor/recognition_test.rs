@@ -64,7 +64,7 @@ fn diagnose_汎用名と媒体注記で別作品を登録せずインストー�
             CandidateKind::Shortcut,
         ));
         let actual = match result {
-            WorkCandidateOrResolvedWork::Resolved(work) => Some(work.egs_id),
+            WorkCandidateOrResolvedWork::Resolved(work) => work.egs_id,
             _ => None,
         };
         assert_eq!(actual, expected, "{exe} {installed:?}");
@@ -201,8 +201,8 @@ fn diagnose_本体とカタログと起動先を独立して判定する() {
             product: "",
             catalog: &[(1, "星空の物語"), (2, "星空の物語 ～Perfect Edition～")],
             multiple_exes: false,
-            expected: None,
-            reason: "ambiguous_title",
+            expected: Some(1),
+            reason: "recognized",
         },
         Case {
             title: "星空の物語",
@@ -221,8 +221,8 @@ fn diagnose_本体とカタログと起動先を独立して判定する() {
             product: "",
             catalog: &[(1, "星空の物語 ～第一章～")],
             multiple_exes: false,
-            expected: None,
-            reason: "no_full_title_evidence",
+            expected: Some(1),
+            reason: "recognized",
         },
         Case {
             title: "",
@@ -297,7 +297,7 @@ fn diagnose_本体とカタログと起動先を独立して判定する() {
         };
         let (result, diagnostic) = extractor.diagnose(candidate);
         let actual = match result {
-            WorkCandidateOrResolvedWork::Resolved(work) => Some(work.egs_id),
+            WorkCandidateOrResolvedWork::Resolved(work) => work.egs_id,
             WorkCandidateOrResolvedWork::Recognized(work) => {
                 assert!(!work.title.is_empty());
                 None
