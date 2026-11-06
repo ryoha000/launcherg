@@ -198,7 +198,7 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
                 "同梱の連携プログラムがありません。Launchergを再インストールしてください".into(),
             ));
         }
-        // A versioned directory avoids overwriting a host while Chrome is running it.
+        // Separate builds of the same version must not overwrite a running host either.
         let version = info.version;
         if !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
             return Err(ExtensionInstallerError::Package(
@@ -206,11 +206,7 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
             ));
         }
         let host_dir = self.get_package_dir().join("native-host").join(version);
-        fs::create_dir_all(&host_dir)?;
-        let executable = host_dir.join("native-messaging-host.exe");
-        if !executable.is_file() || fs::read(&source)? != fs::read(&executable)? {
-            fs::copy(&source, &executable)?;
-        }
+        let executable = stage_native_host(&source, &host_dir)?;
         let manifest_path = self
             .get_package_dir()
             .join("native-messaging-manifest.json");
@@ -275,6 +271,25 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
     pub fn remove_registry_keys(&self) -> Result<Vec<String>, ExtensionInstallerError> {
         Ok(vec![])
     }
+}
+
+fn stage_native_host(source: &Path, version_dir: &Path) -> Result<PathBuf, io::Error> {
+    use std::io::Write;
+
+    let bytes = fs::read(source)?;
+    let build_dir = version_dir.join(format!("{:x}", Sha256::digest(&bytes)));
+    fs::create_dir_all(&build_dir)?;
+    let executable = build_dir.join("native-messaging-host.exe");
+    if !executable.is_file() {
+        let mut file = tempfile::NamedTempFile::new_in(&build_dir)?;
+        file.write_all(&bytes)?;
+        match file.persist_noclobber(&executable) {
+            Ok(_) => {}
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.error),
+        }
+    }
+    Ok(executable)
 }
 
 fn copy_directory(source: &Path, destination: &Path) -> Result<(), ExtensionInstallerError> {

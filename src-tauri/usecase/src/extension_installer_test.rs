@@ -60,3 +60,20 @@ fn 公開鍵のidはchromeのsha256アルゴリズムと一致する() {
     assert!(extension_id_from_key("?").is_err());
     assert!(extension_id_from_key("").is_err());
 }
+
+#[test]
+fn stage_native_host_同じビルドを再利用し異なるビルドは既存ファイルを残す() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("bundled-host.exe");
+    let version_dir = temp.path().join("0.4.0");
+    fs::write(&source, b"first build").unwrap();
+    let first = stage_native_host(&source, &version_dir).unwrap();
+    assert_eq!(stage_native_host(&source, &version_dir).unwrap(), first);
+
+    let _running_host = fs::File::open(&first).unwrap();
+    fs::write(&source, b"second build").unwrap();
+    let second = stage_native_host(&source, &version_dir).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(fs::read(first).unwrap(), b"first build");
+    assert_eq!(fs::read(second).unwrap(), b"second build");
+}
