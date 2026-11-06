@@ -114,15 +114,21 @@ impl Distance {
 }
 
 pub fn get_comparable_distance(a: &str, b: &str) -> f32 {
-    let distance = Distance::new(&a, &b);
+    let distance = Distance::new(a, b);
+    // 編集距離と同じ文字単位で正規化する（UTF-8 のバイト数ではない）。
+    let max_len = distance.n;
+    if max_len == 0 {
+        return 1.0;
+    }
     let distance_value = distance.onp();
 
-    1.0 - (distance_value as f32 / a.len().max(b.len()) as f32)
+    1.0 - (distance_value as f32 / max_len as f32)
 }
 
 /// 閾値を用いた上限付きスコア。到達不可能なら None。
 pub fn get_comparable_distance_bounded(a: &str, b: &str, min_similarity: f32) -> Option<f32> {
-    let max_len = a.len().max(b.len());
+    let distance = Distance::new(a, b);
+    let max_len = distance.n;
     if max_len == 0 {
         return Some(1.0);
     }
@@ -137,11 +143,14 @@ pub fn get_comparable_distance_bounded(a: &str, b: &str, min_similarity: f32) ->
         d_max = 0;
     }
 
-    let distance = Distance::new(a, b);
     let d = distance.onp_bounded(d_max as usize)?;
     let score = 1.0 - (d as f32 / max_len as f32);
     Some(score)
 }
+
+#[cfg(test)]
+#[path = "distance_test.rs"]
+mod distance_test;
 
 #[cfg(test)]
 mod tests {

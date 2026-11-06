@@ -107,7 +107,10 @@ impl Matcher {
         // 正規化キーの O(1) 近似（完全一致短絡）
         if let Ok(idx) = self.normalized_index.read() {
             if let Some(&game_id) = idx.get(&query) {
-                if let Some(game) = cache_snapshot.iter().find(|g| g.id == game_id) {
+                if let Some(game) = cache_snapshot
+                    .iter()
+                    .find(|g| g.id == game_id && !self.config.ignore_game_ids.contains(&g.id))
+                {
                     let res = vec![(game.clone(), 1.0)];
                     if let Ok(mut cache) = self.query_cache.write() {
                         cache.insert(query.to_string(), res.clone());
@@ -143,6 +146,18 @@ impl Matcher {
             for id in candidate_ids {
                 if let Some(&pos) = ng.id_to_pos.get(&id) {
                     if let Some(game) = cache_snapshot.get(pos) {
+                        let normalized_name = normalize(&game.gamename);
+                        // 続編番号や年が異なる作品は、文字列が似ていても別作品。
+                        if !Self::has_same_numbers(&query, &normalized_name) {
+                            continue;
+                        }
+                        // GB / NEO など、末尾の英字識別子を落として本編に紐づけない。
+                        if query.strip_prefix(&normalized_name).is_some_and(|suffix| {
+                            suffix.chars().any(|c| c.is_ascii_alphabetic())
+                                && suffix.chars().all(|c| c.is_ascii())
+                        }) {
+                            continue;
+                        }
                         if let Some(score) = get_comparable_distance_bounded(
                             &query,
                             &game.gamename,
@@ -175,6 +190,14 @@ impl Matcher {
         }
         m
     }
+
+    fn has_same_numbers(a: &str, b: &str) -> bool {
+        a.split(|c: char| !c.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .eq(b
+                .split(|c: char| !c.is_ascii_digit())
+                .filter(|part| !part.is_empty()))
+    }
 }
 
 impl GameMatcher for Matcher {
@@ -188,7 +211,10 @@ impl GameMatcher for Matcher {
         // 1. 完全一致チェック
         for query in queries {
             if let Some(&game_id) = self.config.exact_mappings.get(query) {
-                if let Some(game) = cache_snapshot.iter().find(|g| g.id == game_id) {
+                if let Some(game) = cache_snapshot
+                    .iter()
+                    .find(|g| g.id == game_id && !self.config.ignore_game_ids.contains(&g.id))
+                {
                     return vec![(game.clone(), 1.0)];
                 }
             }
@@ -243,6 +269,10 @@ impl GameMatcher for Matcher {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "matcher_test.rs"]
+mod regression_tests;
 
 #[cfg(test)]
 mod tests {

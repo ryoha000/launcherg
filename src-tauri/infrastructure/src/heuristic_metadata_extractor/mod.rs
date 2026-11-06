@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
-use domain::game_matcher::{extract_file_info, GameMatcher};
-use domain::scan::{MetadataExtractor, ResolvedWork, WorkCandidate, WorkCandidateOrResolvedWork};
+use domain::game_matcher::{config::GENERIC_DIRECTORY_NAMES, extract_file_info, GameMatcher};
+use domain::scan::{
+    CandidateKind, MetadataExtractor, ResolvedWork, WorkCandidate, WorkCandidateOrResolvedWork,
+};
 
 pub struct HeuristicMetadataExtractor {
     matcher: Arc<dyn GameMatcher + Send + Sync>,
@@ -27,7 +29,15 @@ impl MetadataExtractor for HeuristicMetadataExtractor {
             return Ok(WorkCandidateOrResolvedWork::Candidate(c));
         }
 
-        let queries: Vec<String> = vec![file_info.parent_dir, file_info.filename];
+        // ショートカットの配置先はメーカー名や Start Menu のカテゴリであり、
+        // インストール先の作品名を表すとは限らない。
+        let queries = match c.kind {
+            CandidateKind::Shortcut => vec![file_info.filename],
+            _ if GENERIC_DIRECTORY_NAMES.contains(&file_info.parent_dir.as_str()) => {
+                vec![file_info.filename]
+            }
+            _ => vec![file_info.parent_dir, file_info.filename],
+        };
         let candidates = self.matcher.find_candidates(&queries);
         let erogame_scape_game = candidates.into_iter().next();
 

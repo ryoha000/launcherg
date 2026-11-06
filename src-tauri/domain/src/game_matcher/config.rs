@@ -39,6 +39,19 @@ pub const REMOVE_WORDS: [&str; 9] = [
     "DL版",
 ];
 
+/// 作品名の根拠にできない、ゲーム内の汎用サブディレクトリ名。
+/// 同名の作品でも実行ファイル名やショートカット名での一致は許可する。
+pub const GENERIC_DIRECTORY_NAMES: [&str; 8] = [
+    "image",
+    "images",
+    "data",
+    "bin",
+    "assets",
+    "resources",
+    "plugins",
+    "system",
+];
+
 /// インストール済みディレクトリで主 exe として優先したいファイル名
 pub const INSTALL_PRIORITY_NAMES: [&str; 6] = [
     "setup.exe",
