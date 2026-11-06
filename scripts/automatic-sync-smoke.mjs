@@ -1,7 +1,7 @@
 // Local synthetic site only: no account, store navigation, manual sync, or mocked native messaging.
 import { chromium } from '../browser-extension/node_modules/playwright/index.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -167,7 +167,44 @@ try {
   const downloadSession = await context.newCDPSession(page)
   await downloadSession.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadsDir })
   const payload = { type: 'download', value: { game: { storeId: 'RJ-CACHE-TEST' } } }
+  // Simulate an unavailable destination without changing the ZIP or browser data.
+  const blockedDestination = path.join(dataDir, 'downloaded_games')
+  writeFileSync(blockedDestination, 'fixture: a file blocks this directory')
   await page.goto(origin + '/work/RJ-CACHE-TEST/tree?launcherg=' + encodeURIComponent(JSON.stringify(payload)))
+  const activityPath = path.join(dataDir, 'integration/activity.json')
+  const readActivity = () => existsSync(activityPath) ? JSON.parse(readFileSync(activityPath, 'utf8')) : null
+  const waitActivity = async predicate => {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      const state = readActivity()
+      if (state && predicate(state)) return state
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+    const worker = context.serviceWorkers()[0]
+    const stored = worker ? await worker.evaluate(() => chrome.storage.local.get(null)) : null
+    throw new Error('Activity bridge timed out: ' + JSON.stringify({ activity: readActivity(), stored, root }))
+  }
+  const failedActivity = await waitActivity(state => state.jobs.some(job => job.store_id === 'RJ-CACHE-TEST' && job.phase === 'failed'))
+  assert.ok(failedActivity.clients.some(client => Date.now() - client.last_seen < 15_000), 'Native control channel must stay connected')
+  assert.ok(failedActivity.syncs.some(sync => sync.store === 'DLsite' && !sync.error), 'Last import result must reach the app')
+  assert.ok(failedActivity.jobs.find(job => job.store_id === 'RJ-CACHE-TEST').error, 'Failure reason must reach the app')
+  unlinkSync(blockedDestination)
+  // This is the durable retry request produced by the Tauri use case (also unit-tested).
+  // Lock the same file as the host, so a concurrent heartbeat cannot overwrite it.
+  execFileSync('python', ['-c', `
+import json,msvcrt,os,sys,tempfile,time
+root=sys.argv[1]
+with open(os.path.join(root,'activity.lock'),'r+b') as lock:
+ msvcrt.locking(lock.fileno(),msvcrt.LK_LOCK,1)
+ target=os.path.join(root,'activity.json')
+ with open(target,encoding='utf-8') as f: state=json.load(f)
+ job=next(j for j in state['jobs'] if j['store_id']=='RJ-CACHE-TEST')
+ state['retries'].append(dict(id='app-retry-fixture',job_id=job['id'],client_id=job['client_id'],store_id=job['store_id']))
+ with tempfile.NamedTemporaryFile(mode='w',dir=root,delete=False,encoding='utf-8') as f:
+  json.dump(state,f); name=f.name
+ os.replace(name,target)
+`, path.dirname(activityPath)], { windowsHide: true })
+  await waitActivity(state => state.jobs.some(job => job.store_id === 'RJ-CACHE-TEST' && job.phase === 'ready') && state.retries.length === 0)
   const receiptDir = path.join(dataDir, 'download-jobs')
   const deadline = Date.now() + 30_000
   let receipt
@@ -190,6 +227,7 @@ try {
   assert.deepEqual(errors, [])
   console.log('PASS: DLsite v4 POST / v3 XHR / active account Purchase cache / committed cache refresh and DMM fetch / XHR + strict CSP → automatic sync → real Chrome Native Messaging → isolated DB; no extra API requests, inactive account imports, schema changes, or duplicate works')
   console.log('PASS: DLsite current detail URL + delayed ZIP link → real Chrome download → real Native Host extraction/registration; original ZIP retained')
+  console.log('PASS: real destination failure → app-visible error + connected heartbeat → durable app retry → targeted extraction succeeds → completion acknowledged; no second download')
   console.log('Local evidence: ' + logPath)
 }
 finally {

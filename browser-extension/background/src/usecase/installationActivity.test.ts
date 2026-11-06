@@ -1,0 +1,127 @@
+import type { DownloadIntentEntry } from '@launcherg/shared'
+import type { NativeResponseTs } from '@launcherg/shared/typeshare/native-messaging'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { collectActivity, recordInstallationReady, setupInstallationActivity } from './installationActivity'
+
+let storage: Record<string, unknown>
+let receive: (response: NativeResponseTs) => void
+let disconnect: () => void
+let port: { postMessage: ReturnType<typeof vi.fn>, disconnect: ReturnType<typeof vi.fn>, onMessage: { addListener: ReturnType<typeof vi.fn> }, onDisconnect: { addListener: ReturnType<typeof vi.fn> } }
+const entry: DownloadIntentEntry = { store: 'DLsite', game: { storeId: 'RJ1' }, startedAt: 100, expected: 2, completed: 1, downloadIds: [1, 2] }
+function download(id: number, overrides: Partial<chrome.downloads.DownloadItem> = {}): chrome.downloads.DownloadItem {
+  return {
+    id,
+    bytesReceived: 50,
+    totalBytes: 100,
+    fileSize: 100,
+    filename: `C:\\Downloads\\game.part${id}.exe`,
+    state: 'in_progress',
+    danger: 'safe',
+    paused: false,
+    canResume: false,
+    exists: false,
+    incognito: false,
+    url: 'https://example.test/game',
+    finalUrl: 'https://example.test/game',
+    referrer: '',
+    mime: 'application/octet-stream',
+    startTime: new Date(100).toISOString(),
+    ...overrides,
+  }
+}
+beforeEach(() => {
+  storage = { integration_client_id: 'client', download_intents: { RJ1: entry } }
+  port = { postMessage: vi.fn(), disconnect: vi.fn(), onMessage: { addListener: vi.fn(fn => receive = fn) }, onDisconnect: { addListener: vi.fn(fn => disconnect = fn) } }
+  vi.stubGlobal('chrome', {
+    runtime: { connectNative: vi.fn(() => port), getManifest: () => ({ version: '1' }) },
+    storage: { local: { get: vi.fn(async () => structuredClone(storage)), set: vi.fn(async value => Object.assign(storage, structuredClone(value))) } },
+    downloads: { search: vi.fn(async ({ id }) => [download(id)]) },
+    alarms: { create: vi.fn(), onAlarm: { addListener: vi.fn(), removeListener: vi.fn() } },
+  })
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+it('実ダウンロード量を集約し完了直後の古い情報より完了履歴を優先する', async () => {
+  const active = await collectActivity('client', [])
+  expect(active.jobs[0]).toMatchObject({ id: 'client:DLsite:RJ1:100', phase: 'downloading', received_bytes: 100, total_bytes: 200 })
+  await recordInstallationReady('RJ1', { ...entry, completed: 2 })
+  const complete = await collectActivity('client', [])
+  expect(complete.jobs).toHaveLength(1)
+  expect(complete.jobs[0].phase).toBe('ready')
+})
+
+it.each([
+  ['頻度の低いファイル', { danger: 'uncommon' }, '確認を求めています'],
+  ['警告付きファイル', { danger: 'file' }, '確認を求めています'],
+  ['一時停止', { paused: true }, '一時停止'],
+  ['セキュリティによる中断', { state: 'interrupted', error: 'FILE_BLOCKED' }, 'ブロックしました'],
+  ['安全性確認中', { danger: 'asyncScanning' }, '安全性を確認しています'],
+] as const)('受信が100%でも%sを保留として通知する', async (_, override, reason) => {
+  vi.mocked(chrome.downloads.search).mockImplementation(async ({ id }) => [download(id!, {
+    bytesReceived: 100,
+    ...(id === 2 ? override as Partial<chrome.downloads.DownloadItem> : { state: 'complete' }),
+  })])
+  const { jobs } = await collectActivity('client', [])
+  expect(jobs[0]).toMatchObject({ phase: 'blocked', completed: 1, expected: 2, received_bytes: 200, total_bytes: 200 })
+  expect(jobs[0].error).toContain('game.part2.exe')
+  expect(jobs[0].error).toContain(reason)
+  expect(jobs[0].error).not.toContain('C:\\Downloads')
+})
+
+it('ブラウザで警告を確認したら保留を解除し完了後は解凍へ進む', async () => {
+  let danger: chrome.downloads.DangerType = 'uncommon'
+  vi.mocked(chrome.downloads.search).mockImplementation(async ({ id }) => [download(id!, { danger })])
+  expect((await collectActivity('client', [])).jobs[0].phase).toBe('blocked')
+  danger = 'accepted'
+  expect((await collectActivity('client', [])).jobs[0]).toMatchObject({ phase: 'downloading', error: '' })
+  storage.download_intents = { RJ1: { ...entry, completed: 2 } }
+  expect((await collectActivity('client', [])).jobs[0].phase).toBe('extracting')
+})
+
+it.each(['safe', 'accepted', 'allowlistedByPolicy', 'deepScannedSafe'])('許可済みの%sを保留にしない', async (danger) => {
+  vi.mocked(chrome.downloads.search).mockImplementation(async ({ id }) => [download(id!, { danger: danger as chrome.downloads.DangerType })])
+  expect((await collectActivity('client', [])).jobs[0]).toMatchObject({ phase: 'downloading', error: '' })
+})
+
+it('未開始ファイルがある場合は取得済みファイルだけで全体の受信率を計算しない', async () => {
+  storage.download_intents = { RJ1: { ...entry, downloadIds: [1], pendingUrls: ['https://example.test/pending'] } }
+  vi.mocked(chrome.downloads.search).mockImplementation(async ({ id }) => [download(id!, { bytesReceived: 100 })])
+  expect((await collectActivity('client', [])).jobs[0]).toMatchObject({ phase: 'downloading', received_bytes: 100, total_bytes: 0 })
+})
+
+it('長い再試行中も接続を更新し同じ依頼を重複実行せず完了を応答する', async () => {
+  vi.useFakeTimers()
+  let finish!: () => void
+  const retry = vi.fn(() => new Promise<void>(resolve => finish = resolve))
+  const stop = setupInstallationActivity('test.host', retry)
+  await vi.advanceTimersByTimeAsync(0)
+  const respond = () => {
+    const message = port.postMessage.mock.calls.at(-1)![0]
+    receive({ request_id: message.request_id, success: true, error: '', response: { case: 'ExchangeActivityResult', value: { retries: [{ id: 'retry-1', store_id: 'RJ1', job_id: 'client:DLsite:RJ1:100' }] } } })
+  }
+  respond()
+  await vi.advanceTimersByTimeAsync(3000)
+  respond()
+  expect(retry).toHaveBeenCalledTimes(1)
+  expect(retry).toHaveBeenCalledWith(true, 'RJ1', 'client:DLsite:RJ1:100')
+  expect(port.postMessage.mock.calls.at(-1)![0].message.value.acknowledgements).toEqual([])
+  finish()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(port.postMessage.mock.calls.at(-1)![0].message.value.acknowledgements).toEqual(['retry-1'])
+  stop()
+})
+
+it('切断後は間隔を空けて再接続する', async () => {
+  vi.useFakeTimers()
+  const stop = setupInstallationActivity('test.host', vi.fn(async () => {}))
+  await vi.advanceTimersByTimeAsync(0)
+  disconnect()
+  await vi.advanceTimersByTimeAsync(9999)
+  expect(chrome.runtime.connectNative).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(chrome.runtime.connectNative).toHaveBeenCalledTimes(2)
+  stop()
+})

@@ -10,6 +10,7 @@ pub mod file;
 pub mod game_identifier;
 pub mod host_log;
 pub mod image_queue;
+pub mod integration_activity;
 pub mod integration_diagnostics;
 #[cfg(test)]
 mod integration_diagnostics_test;

@@ -122,6 +122,8 @@ fn main() {
             commands::all_game_cache::get_game_cache_by_id,
             commands::images::save_screenshot_by_pid,
             commands::storage_paths::get_storage_settings,
+            commands::integration_activity::get_integration_activity,
+            commands::integration_activity::retry_installation,
             commands::storage_paths::set_storage_settings,
             commands::utils::open_url,
             commands::matcher::get_game_candidates_by_name,

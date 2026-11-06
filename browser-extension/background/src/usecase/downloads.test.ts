@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildTestContext } from '../../test/helpers/context'
 import { setupDownloadsHandler, startIntentDownloads } from './downloads'
 
-let storage: Record<string, DownloadIntentMap>
+let storage: Record<string, unknown>
 let items: chrome.downloads.DownloadItem[]
 const startedAt = Date.now()
 function item(id: number): chrome.downloads.DownloadItem {
@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.stubGlobal('chrome', {
     storage: { local: {
       get: vi.fn(async () => structuredClone(storage)),
-      set: vi.fn(async (value: Record<string, DownloadIntentMap>) => { storage = structuredClone(value) }),
+      set: vi.fn(async (value: Record<string, DownloadIntentMap>) => { Object.assign(storage, structuredClone(value)) }),
     } },
     downloads: { onChanged: { addListener: vi.fn() }, search: vi.fn(async (query: { id?: number }) => query.id ? items.filter(item => item.id === query.id) : items) },
     alarms: { create: vi.fn(), onAlarm: { addListener: vi.fn() } },
@@ -25,6 +25,21 @@ beforeEach(() => {
 })
 
 describe('ダウンロード完了と復旧', () => {
+  it('アプリから指定した作品だけを再試行し他の失敗作品は保持する', async () => {
+    const sendJson = vi.fn(async () => ({ success: true, error: '', request_id: '' }))
+    const retry = setupDownloadsHandler(buildTestContext({ nativeMessenger: { sendJson } }))
+    for (const id of ['RJ1', 'RJ2']) {
+      await registerDownloadIntent(id, { store: 'DLsite', game: { storeId: id }, expected: 1, completed: 0, startedAt })
+      await updateDownloadIntent(id, { completed: 1, items: [item(1)], lastError: 'disk full', attempts: 3 })
+    }
+    await retry(true, 'RJ1', `client:DLsite:RJ1:${startedAt - 1}`)
+    expect(sendJson).not.toHaveBeenCalled()
+    await retry(true, 'RJ1', `client:DLsite:RJ1:${startedAt}`)
+    expect(sendJson).toHaveBeenCalledTimes(1)
+    expect((await readAllDownloadIntents()).RJ1).toBeUndefined()
+    expect((await readAllDownloadIntents()).RJ2.lastError).toBe('disk full')
+    expect(storage.installation_history).toEqual([expect.objectContaining({ store_id: 'RJ1', phase: 'ready' })])
+  })
   it('再開できない中断を一度だけ再ダウンロードし開始失敗も回収する', async () => {
     const retry = setupDownloadsHandler(buildTestContext())
     await registerDownloadIntent('RJ1', { store: 'DLsite', game: { storeId: 'RJ1' }, expected: 1, completed: 0, startedAt })

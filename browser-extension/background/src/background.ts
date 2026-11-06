@@ -5,6 +5,7 @@ import { createEgsResolver } from './adapter/egs/resolver'
 import { createNativeMessenger } from './adapter/native/send'
 import { createMessageDispatcher } from './inbound/dispatcher'
 import { setupDownloadsHandler, startIntentDownloads } from './usecase/downloads'
+import { setupInstallationActivity } from './usecase/installationActivity'
 import { createIntegrationDiagnostics, DIAGNOSTICS_RETRY_ALARM } from './usecase/integrationDiagnostics'
 import { performPeriodicSync } from './usecase/periodic'
 
@@ -48,6 +49,7 @@ context.diagnostics = diagnostics
 void diagnostics.flush()
 void diagnostics.record({ timestamp: new Date().toISOString(), store: 'extension', stage: 'background_started', trigger: 'background', page_kind: 'background', detail: chrome.runtime.getManifest().version })
 const retryDownloads = setupDownloadsHandler(context)
+setupInstallationActivity(nativeHostName, retryDownloads)
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'integration_diagnostic' && message.event && sender.id === chrome.runtime.id) {

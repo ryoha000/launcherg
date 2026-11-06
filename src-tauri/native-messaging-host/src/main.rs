@@ -228,6 +228,65 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
         }
     };
 
+    // The control channel uses its own lightweight state and never emits sync notifications.
+    if let NativeMessageCase::ExchangeActivity(request) = &message.message {
+        use usecase::integration_activity::{InstallJob, StoreSync};
+        let jobs = request
+            .jobs
+            .iter()
+            .map(|j| InstallJob {
+                id: j.id.clone(),
+                client_id: request.client_id.clone(),
+                store: j.store.clone(),
+                store_id: j.store_id.clone(),
+                phase: j.phase.clone(),
+                completed: j.completed,
+                expected: j.expected,
+                received_bytes: j.received_bytes,
+                total_bytes: j.total_bytes,
+                error: j.error.clone(),
+                updated_at: 0,
+            })
+            .collect();
+        let syncs = request
+            .syncs
+            .iter()
+            .map(|s| StoreSync {
+                store: s.store.clone(),
+                at: s.at.clone(),
+                count: s.count,
+                error: s.error.clone(),
+            })
+            .collect();
+        let response = match usecase::integration_activity::exchange(
+            std::path::Path::new(&ctx.resolver.root_dir()),
+            request.client_id.clone(),
+            request.version.clone(),
+            jobs,
+            syncs,
+            request.acknowledgements.clone(),
+        ) {
+            Ok(retries) => ok(
+                &message.request_id,
+                NativeResponseCase::ExchangeActivityResult(
+                    models::activity::ExchangeActivityResultTs {
+                        retries: retries
+                            .into_iter()
+                            .map(|r| models::activity::ActivityRetryTs {
+                                id: r.id,
+                                job_id: r.job_id,
+                                store_id: r.store_id,
+                            })
+                            .collect(),
+                    },
+                ),
+            ),
+            Err(error) => err(&message.request_id, anyhow_chain_to_string(&error)),
+        };
+        send_response_json(&response).await?;
+        return Ok(true);
+    }
+
     // Diagnostics must not notify the app or run normal sync side effects.
     if let NativeMessageCase::RecordDiagnostics(request) = &message.message {
         let events = request
@@ -314,6 +373,7 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
             handle_health_check(&HealthCheckRequestTs {}, &message.request_id)
         }
         NativeMessageCase::RecordDiagnostics(_) => unreachable!("handled before sync dispatch"),
+        NativeMessageCase::ExchangeActivity(_) => unreachable!("handled before sync dispatch"),
     };
 
     send_response_json(&response).await?;

@@ -18,6 +18,7 @@ pub enum NativeMessageCase {
     SetConfig(super::status::ExtensionConfigTs),
     HealthCheck(HealthCheckRequestTs),
     RecordDiagnostics(super::diagnostics::RecordDiagnosticsRequestTs),
+    ExchangeActivity(super::activity::ExchangeActivityRequestTs),
 }
 
 #[typeshare]
@@ -46,6 +47,7 @@ pub enum NativeResponseCase {
     ConfigResult(super::status::ConfigUpdateResultTs),
     HealthCheckResult(HealthCheckResultTs),
     RecordDiagnosticsResult(super::diagnostics::RecordDiagnosticsResultTs),
+    ExchangeActivityResult(super::activity::ExchangeActivityResultTs),
 }
 
 #[typeshare]

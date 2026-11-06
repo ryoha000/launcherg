@@ -1,6 +1,7 @@
 import type { DownloadIntentEntry } from '@launcherg/shared'
 import type { HandlerContext } from '../shared/types'
 import { getDownloadIntent, incrementCompletedAndPushItem, logger, readAllDownloadIntents, removeDownloadIntent, stripDownloadItemFields, toDownloadIntentTs, updateDownloadIntent } from '@launcherg/shared'
+import { recordInstallationReady } from './installationActivity'
 
 const log = logger('background:downloads')
 const RETRY_ALARM = 'retry_downloads'
@@ -29,7 +30,7 @@ export async function startIntentDownloads(storeId: string, urls: string[]): Pro
     throw new Error('ダウンロード情報が見つかりません')
   const ids = [...(entry.downloadIds ?? [])]
   const pending = [...urls]
-  await updateDownloadIntent(storeId, { pendingUrls: pending })
+  await updateDownloadIntent(storeId, { pendingUrls: pending, lastError: undefined })
   let started = 0
   for (const url of urls) {
     try {
@@ -44,11 +45,11 @@ export async function startIntentDownloads(storeId: string, urls: string[]): Pro
     }
   }
   if (pending.length)
-    throw new Error(`${pending.length}件のダウンロード開始に失敗しました。拡張機能から再試行できます`)
+    throw new Error(`${pending.length}件のダウンロード開始に失敗しました。Launchergのインストール状況から再試行できます`)
   return started
 }
 
-export function setupDownloadsHandler(context: HandlerContext): (manual?: boolean) => Promise<void> {
+export function setupDownloadsHandler(context: HandlerContext): (manual?: boolean, storeId?: string, jobId?: string) => Promise<void> {
   const inFlight = new Set<string>()
 
   async function complete(storeId: string, entry: DownloadIntentEntry, manual = false): Promise<void> {
@@ -73,6 +74,7 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
       })
       if (!response?.success)
         throw new Error(response?.error || 'Launchergから処理結果を受信できませんでした')
+      await recordInstallationReady(storeId, entry)
       await removeDownloadIntent(storeId)
     }
     catch (error) {
@@ -83,7 +85,7 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
         type: 'basic',
         iconUrl: context.browser.runtime.getURL('icons/icon32.png'),
         title: 'Launcherg',
-        message: 'インストールに失敗しました。元ファイルを保持しています。拡張機能から再試行できます。',
+        message: 'インストールに失敗しました。元ファイルを保持しています。Launchergのインストール状況から再試行できます。',
       }).catch(error => log.error('通知に失敗しました', error))
     }
     finally { inFlight.delete(storeId) }
@@ -118,14 +120,17 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
     catch (error) { log.error('ダウンロード完了処理に失敗しました', error) }
   }
 
-  async function runRetry(manual = false): Promise<void> {
-    const entries = await readAllDownloadIntents()
+  async function runRetry(manual = false, targetStoreId?: string, jobId?: string): Promise<void> {
+    const matchesTarget = (id: string, entry: DownloadIntentEntry) => (!targetStoreId || id === targetStoreId) && (!jobId || jobId.endsWith(`:${entry.store}:${id}:${entry.startedAt}`))
+    const entries = Object.fromEntries(Object.entries(await readAllDownloadIntents()).filter(([id, entry]) => matchesTarget(id, entry)))
     if (!Object.keys(entries).length)
       return
     // Reconcile completion events missed during a worker/browser restart.
     const startedAfter = new Date(Math.min(...Object.values(entries).map(entry => entry.startedAt)) - 1000).toISOString()
     const items = await chrome.downloads.search({ startedAfter })
     for (const item of items) {
+      if (targetStoreId && !entries[targetStoreId]?.downloadIds?.includes(item.id))
+        continue
       const storeId = await recordItem(item)
       if (manual && storeId && item.state === 'interrupted') {
         const entry = await getDownloadIntent(storeId)
@@ -133,7 +138,7 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
         if (entry?.downloadIds?.length && !entry.downloadIds.includes(item.id))
           continue
         if (item.canResume) {
-          await chrome.downloads.resume(item.id).catch(error => updateDownloadIntent(storeId, { lastError: String(error) }))
+          await chrome.downloads.resume(item.id).then(() => updateDownloadIntent(storeId, { lastError: undefined }), error => updateDownloadIntent(storeId, { lastError: String(error) }))
         }
         else {
           await updateDownloadIntent(storeId, {
@@ -144,6 +149,8 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
       }
     }
     for (const [storeId, entry] of Object.entries(await readAllDownloadIntents())) {
+      if (!matchesTarget(storeId, entry))
+        continue
       if (manual && entry.pendingUrls?.length)
         await startIntentDownloads(storeId, entry.pendingUrls).catch(error => log.error('再ダウンロードに失敗しました', error))
       await complete(storeId, entry, manual)
@@ -151,8 +158,8 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
   }
 
   let retryTail = Promise.resolve()
-  function retry(manual = false): Promise<void> {
-    const current = retryTail.catch(() => undefined).then(() => runRetry(manual))
+  function retry(manual = false, storeId?: string, jobId?: string): Promise<void> {
+    const current = retryTail.catch(() => undefined).then(() => runRetry(manual, storeId, jobId))
     retryTail = current
     return current
   }

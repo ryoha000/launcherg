@@ -272,6 +272,30 @@ export interface StoragePathSettingsVm {
   downloadedGameStorageDir: string | null
 }
 
+export type GameStore = 'DMM' | 'DLsite'
+export interface InstallationJob {
+  id: string
+  store: GameStore
+  storeId: string
+  phase: 'downloading' | 'blocked' | 'extracting' | 'failed' | 'ready'
+  completed: number
+  expected: number
+  receivedBytes: number
+  totalBytes: number
+  error: string
+  updatedAt: number
+  connected: boolean
+  retryRequested: boolean
+}
+export interface IntegrationActivity {
+  connected: boolean
+  downloadDirectory: string
+  jobs: InstallationJob[]
+  syncs: { store: GameStore, at: string, count: number, error: string }[]
+}
+export const commandGetIntegrationActivity = () => invoke<IntegrationActivity>('get_integration_activity')
+export const commandRetryInstallation = (jobId: string) => invoke<void>('retry_installation', { jobId })
+
 export async function commandGetStorageSettings() {
   return await invoke<StoragePathSettingsVm>('get_storage_settings')
 }

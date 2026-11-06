@@ -1,4 +1,5 @@
 export const queryKeys = {
+  integrationActivity: { all: () => ['integrationActivity'] as const },
   workDetails: {
     all: () => ['workDetails'] as const,
     byId: (id: string) => ['workDetails', id] as const,

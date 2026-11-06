@@ -3,6 +3,7 @@ pub mod erogamescape;
 pub mod extension;
 pub mod image_queue;
 pub mod images;
+pub mod integration_activity;
 pub mod matcher;
 pub mod native_host_logs;
 pub mod notification;

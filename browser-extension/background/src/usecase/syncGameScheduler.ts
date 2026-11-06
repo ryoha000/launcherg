@@ -1,5 +1,6 @@
 import type { DlsiteGame as ExtDlsiteGame, DmmGame as ExtDmmGame, EgsInfo as ExtEgsInfo } from '@launcherg/shared'
 import type { HandlerContext } from '../shared/types'
+import { recordStoreSync } from './installationActivity'
 
 export type SyncGameRequest
   = | { type: 'dmm', games: ExtDmmGame[] }
@@ -38,6 +39,7 @@ export function syncGame(context: HandlerContext, request: SyncGameRequest): Pro
     if (res.response.value.error_count > 0)
       throw new Error(res.response.value.errors.join('\n') || `${res.response.value.error_count}件の同期に失敗しました`)
     record('native_succeeded', res.response.value.success_count)
+    await recordStoreSync(request.type === 'dmm' ? 'DMM' : 'DLsite', res.response.value.success_count).catch(() => {})
     // This is presentation metadata. Storage/notification failures must not turn a committed sync into a failure.
     try {
       const stored = await context.browser.storage.get(['sync_summary'])
@@ -133,6 +135,7 @@ export function syncGame(context: HandlerContext, request: SyncGameRequest): Pro
 
     await processDlsiteBatch(request.games)
   }).catch((error: unknown) => {
+    void recordStoreSync(request.type === 'dmm' ? 'DMM' : 'DLsite', 0, String(error)).catch(() => {})
     record('background_sync_failed', undefined, error instanceof Error ? error.message : String(error))
     throw error
   })
