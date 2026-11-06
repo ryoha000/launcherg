@@ -38,6 +38,7 @@ zip = { workspace = true }
 semver = { workspace = true }
 mockall = { workspace = true }
 futures = { workspace = true }
+fs2 = "0.4"
 usecase = { path = "../usecase" }
 regex = { workspace = true }
 interprocess = { workspace = true }

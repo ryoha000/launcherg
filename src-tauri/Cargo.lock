@@ -2941,6 +2941,7 @@ dependencies = [
  "domain",
  "env_logger",
  "fast_image_resize",
+ "fs2",
  "futures",
  "ico 0.3.0",
  "image 0.24.9",

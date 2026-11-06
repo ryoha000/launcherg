@@ -20,33 +20,28 @@ mod embedded {
 impl Db {
     pub async fn new(_handle: &AppHandle) -> Db {
         let db_filename = DirsSavePathResolver::default().db_file_path();
-        let pool = SqlitePoolOptions::new()
-            .max_connections(256)
-            .connect_with(
-                SqliteConnectOptions::from_str(&format!("sqlite://{}?mode=rwc", db_filename))
-                    .unwrap()
-                    .foreign_keys(true)
-                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-                    .busy_timeout(std::time::Duration::from_millis(5000)),
-            )
-            .await
-            .map_err(|err| format!("{}\nfile: {}", err.to_string(), db_filename))
-            .unwrap();
-
-        // migrate
-        let mut conf = Config::new(ConfigDbType::Sqlite).set_db_path(&db_filename);
-        embedded::migrations::runner()
-            .set_abort_divergent(false)
-            .run(&mut conf)
-            .unwrap();
-
-        log::info!("finish setup database. file: {:?}", db_filename);
-
-        Db(Arc::new(pool))
+        Self::from_path(&db_filename).await
     }
 
     pub async fn from_path(db_file_path: &str) -> Db {
         let db_filename = Path::new(db_file_path).to_str().unwrap().to_string();
+        // The app, heartbeat port and one-shot hosts may start together. Refinery
+        // checks history before its transaction, so SQLite's busy timeout alone
+        // cannot prevent the same schema migration from being applied twice.
+        let lock_path = Path::new(&db_filename).with_extension("migration.lock");
+        let _migration_lock =
+            tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+                let lock = std::fs::OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .write(true)
+                    .open(lock_path)?;
+                fs2::FileExt::lock_exclusive(&lock)?;
+                Ok(lock)
+            })
+            .await
+            .expect("database initialization lock task failed")
+            .expect("database initialization lock failed");
         let pool = SqlitePoolOptions::new()
             .max_connections(256)
             .connect_with(

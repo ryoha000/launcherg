@@ -3,6 +3,7 @@
 All database/files live in an isolated temporary data directory. No account is used.
 """
 from contextlib import ExitStack, closing
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,12 @@ with tempfile.TemporaryDirectory(prefix='launcherg-smoke-') as temporary, ExitSt
         length = struct.unpack('<I', result.stdout[:4])[0]
         assert len(result.stdout) == length + 4, 'Non-protocol data appeared on stdout'
         return json.loads(result.stdout[4:])
+
+    # Cold-start the heartbeat, diagnostics and sync hosts concurrently against
+    # the same fresh DB. Every host must survive schema initialization.
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        responses = list(executor.map(lambda index: send('HealthCheck', {}, f'cold-start-{index}'), range(5)))
+    assert all(response['success'] for response in responses), responses
 
     for store, case, game in [
         ('DMM', 'SyncDmmGames', {'id': 'release-dmm-test', 'category': 'digital', 'subcategory': 'pcgame'}),
@@ -103,4 +110,4 @@ with tempfile.TemporaryDirectory(prefix='launcherg-smoke-') as temporary, ExitSt
     assert failed_exe.is_file() and part.is_file()
     assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
     connection.close()
-    print('PASS: DMM/DLsite sync, duplicate sync, ZIP install, replay, corrupt ZIP recovery, missing executable, failed split extraction, original-file retention')
+    print('PASS: concurrent fresh-DB startup, DMM/DLsite sync, duplicate sync, ZIP install, replay, corrupt ZIP recovery, missing executable, failed split extraction, original-file retention')
