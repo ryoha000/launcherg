@@ -38,10 +38,21 @@ where
     ) -> anyhow::Result<SyncGamesSummary> {
         log::info!("sync_dmm_games start: {}", games.len());
 
+        // 旧拡張が親と子を一緒に送った場合も、親を作品として登録しない。
+        let parent_keys = games
+            .iter()
+            .filter_map(|game| game.parent_pack.as_ref())
+            .map(|parent| DmmKey {
+                store_id: parent.store_id.clone(),
+                category: parent.category.clone(),
+                subcategory: parent.subcategory.clone(),
+            })
+            .collect::<HashSet<_>>();
         let mut seen = HashSet::<DmmKey>::new();
         let mut unique_games = Vec::with_capacity(games.len());
         for game in games {
-            if seen.insert(DmmKey::from_game(&game)) {
+            let key = DmmKey::from_game(&game);
+            if !parent_keys.contains(&key) && seen.insert(key) {
                 unique_games.push(game);
             }
         }
@@ -93,10 +104,12 @@ where
                     })
                 };
 
-                let parent_pack_dmm_key = game.parent_pack.as_ref().map(|parent| domain::work_parent_pack::ParentPackKey {
-                    store_id: parent.store_id.clone(),
-                    category: parent.category.clone(),
-                    subcategory: parent.subcategory.clone(),
+                let parent_pack_dmm_key = game.parent_pack.as_ref().map(|parent| {
+                    domain::work_parent_pack::ParentPackKey {
+                        store_id: parent.store_id.clone(),
+                        category: parent.category.clone(),
+                        subcategory: parent.subcategory.clone(),
+                    }
                 });
 
                 domain::service::work_registration::WorkRegistrationRequest {

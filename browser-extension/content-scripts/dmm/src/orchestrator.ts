@@ -78,7 +78,11 @@ export async function processPacks(packGames: DmmApiExtractedGame[]): Promise<Dm
     try {
       log.debug('pack cache miss', { storeId: sid })
       const response = await fetchPackDetailResponseForStoreId(sid)
+      if (response.error)
+        throw new Error(`DMM: セット商品の取得に失敗しました (${sid}): ${response.error}`)
       const games = extractDmmGamesFromSetDetailResponse(response)
+      if (games.length === 0)
+        throw new Error(`DMM: セット商品の収録作品を取得できませんでした (${sid})`)
       log.info('pack children fetched', { storeId: sid, childCount: games.length })
       // 子リストを永続キャッシュに保存（親 pack 情報は実行時に付与する）
       await setCachedPackChildren(sid, games.map(({ parentPack: _omit, ...rest }) => rest))

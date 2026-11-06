@@ -11,7 +11,7 @@ export async function getCachedPackChildren(storeId: string): Promise<CachedChil
     const key = buildChildrenKey(storeId)
     const obj = await chrome.storage.local.get(key)
     const entry = obj[key] as { children?: CachedChild[] } | undefined
-    if (entry && Array.isArray(entry.children))
+    if (entry && Array.isArray(entry.children) && entry.children.length > 0)
       return entry.children
     return null
   }
@@ -30,7 +30,7 @@ export async function getCachedPackChildrenMulti(storeIds: string[]): Promise<Ma
     for (const sid of storeIds) {
       const key = buildChildrenKey(sid)
       const entry = obj[key] as { children?: CachedChild[] } | undefined
-      if (entry && Array.isArray(entry.children))
+      if (entry && Array.isArray(entry.children) && entry.children.length > 0)
         result.set(sid, entry.children)
     }
   }
@@ -39,6 +39,8 @@ export async function getCachedPackChildrenMulti(storeIds: string[]): Promise<Ma
 }
 
 export async function setCachedPackChildren(storeId: string, children: CachedChild[]): Promise<void> {
+  if (children.length === 0)
+    return
   try {
     const key = buildChildrenKey(storeId)
     await chrome.storage.local.set({ [key]: { children } })

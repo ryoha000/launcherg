@@ -73,7 +73,8 @@ export function createDmmRuntime(deps: DmmRuntimeDeps): DmmRuntime {
         : []
 
       log.info('expanded pack games', { childCount: expandedPackGames.length })
-      const games = [...normalGames, ...packGames, ...expandedPackGames]
+      // セット本体は購入元として子作品に保持し、作品としては登録しない。
+      const games = [...normalGames, ...expandedPackGames]
       progress({ stage: 'sync_requested', count: games.length })
       await deps.syncDmmGames(games)
       lastSyncedKey = payloadKey

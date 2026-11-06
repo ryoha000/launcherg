@@ -21,6 +21,7 @@ const fixtureZip = path.join(root, 'fixture.zip')
 execFileSync('python', ['-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("game/game.exe",b"MZ fixture; never executed"); z.close()', fixtureZip], { windowsHide: true })
 let requests = 0
 let zipRequests = 0
+let packDetailRequests = 0
 const server = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   if (req.url === '/api/v3/download?workno=RJ-CACHE-TEST') {
@@ -42,7 +43,17 @@ const server = createServer((req, res) => {
   }
   else if (req.url === '/ajax/v1/library') {
     res.setHeader('Content-Type', 'application/json')
-    res.end(JSON.stringify({ error: null, body: { totalCount: 1, library: [{ productId: 'DMM-AUTO-TEST', libraryProductType: 'single', floor: 'pcgame', title: 'DMM automatic fixture', packageImageUrl: origin + '/image.png' }] } }))
+    res.end(JSON.stringify({ error: null, body: { totalCount: 2, library: [
+      { productId: 'DMM-AUTO-TEST', libraryProductType: 'single', floor: 'pcgame', title: 'DMM automatic fixture', packageImageUrl: origin + '/image.png' },
+      { productId: 'DMM-SET-TEST', libraryProductType: 'set', floor: 'pcgame', title: 'DMM set fixture', packageImageUrl: origin + '/image.png' },
+    ] } }))
+  }
+  else if (req.url === '/ajax/v1/library/detail/set/?productId=DMM-SET-TEST') {
+    packDetailRequests++
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ error: null, body: { childProducts: ['DMM-CHILD-1', 'DMM-CHILD-2'].map(productId => ({
+      product: { productId, floor: 'pcgame', title: productId, packageImageUrl: origin + '/image.png' },
+    })) } }))
   }
   else if (req.url === '/image.png') {
     res.setHeader('Content-Type', 'image/png')
@@ -161,7 +172,13 @@ try {
   const ids = JSON.parse(execFileSync('python', ['-c', 'import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); print(json.dumps([r[0] for r in c.execute("SELECT store_id FROM dlsite_works ORDER BY store_id")])); c.close()', path.join(dataDir, 'launcherg_sqlite.db3')], { encoding: 'utf8', windowsHide: true }).trim())
   assert.deepEqual(ids, ['RJ-AUTO-TEST', 'RJ-CACHE-ADDED', 'RJ-CACHE-TEST'], 'Reload is idempotent and inactive account caches are not imported')
   const dmmIds = JSON.parse(execFileSync('python', ['-c', 'import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); print(json.dumps([r[0] for r in c.execute("SELECT store_id FROM dmm_works ORDER BY store_id")])); c.close()', path.join(dataDir, 'launcherg_sqlite.db3')], { encoding: 'utf8', windowsHide: true }).trim())
-  assert.deepEqual(dmmIds, ['DMM-AUTO-TEST'])
+  assert.deepEqual(dmmIds, ['DMM-AUTO-TEST', 'DMM-CHILD-1', 'DMM-CHILD-2'], 'Set parents must not be registered as works')
+  const packChildren = JSON.parse(execFileSync('python', ['-c', 'import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); print(json.dumps(list(c.execute("SELECT d.store_id,p.parent_pack_store_id,p.parent_pack_category,p.parent_pack_subcategory FROM work_parent_packs p JOIN dmm_works d ON d.work_id=p.work_id ORDER BY d.store_id")))); c.close()', path.join(dataDir, 'launcherg_sqlite.db3')], { encoding: 'utf8', windowsHide: true }).trim())
+  assert.deepEqual(packChildren, [
+    ['DMM-CHILD-1', 'DMM-SET-TEST', 'digital', 'pcgame'],
+    ['DMM-CHILD-2', 'DMM-SET-TEST', 'digital', 'pcgame'],
+  ])
+  assert.equal(packDetailRequests, 1, 'Reload must reuse successfully expanded set children')
   // Match the site's current URL normalization and delayed download link. The
   // browser downloads real fixture bytes and the host performs real extraction.
   const downloadSession = await context.newCDPSession(page)

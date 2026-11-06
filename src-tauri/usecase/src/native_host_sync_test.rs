@@ -5,8 +5,7 @@ mod tests {
     use std::sync::Arc;
 
     use domain::service::work_registration::{
-        MockWorkRegistrationService, UniqueWorkKey, WorkRegistrationRequest,
-        WorkRegistrationResult,
+        MockWorkRegistrationService, UniqueWorkKey, WorkRegistrationRequest, WorkRegistrationResult,
     };
 
     use crate::native_host_sync::{
@@ -24,15 +23,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_dmm_games_旧拡張から親と子が届いても子作品だけ登録する() {
+        struct Case {
+            name: &'static str,
+            parent_category: &'static str,
+            expected_count: u32,
+        }
+        for case in [
+            Case {
+                name: "親キー一致",
+                parent_category: "digital",
+                expected_count: 1,
+            },
+            Case {
+                name: "別カテゴリの作品は保持",
+                parent_category: "mono",
+                expected_count: 2,
+            },
+        ] {
+            // Arrange
+            let manager = Arc::new(TestRepositoryManager::new(TestRepositories::default()));
+            let mut registrar = MockWorkRegistrationService::new();
+            let expected_count = case.expected_count;
+            registrar
+                .expect_register()
+                .times(1)
+                .returning(move |requests| {
+                    assert_eq!(requests.len(), expected_count as usize);
+                    assert!(requests.iter().any(|r| r.insert.title == "収録作品"));
+                    if expected_count == 1 {
+                        assert!(requests[0].insert.parent_pack_dmm_key.is_some());
+                    }
+                    Box::pin(async move {
+                        Ok(requests
+                            .into_iter()
+                            .map(|request| WorkRegistrationResult {
+                                resolved_keys: request.keys,
+                                work_id: domain::StrId::new(request.insert.title),
+                                is_new_work: true,
+                            })
+                            .collect())
+                    })
+                });
+            let parent = DmmSyncGameParam {
+                store_id: "cveaa_0113pack".into(),
+                category: "digital".into(),
+                subcategory: "pcgame".into(),
+                gamename: "セット本体".into(),
+                egs: None,
+                image_url: String::new(),
+                parent_pack: None,
+            };
+            let child = DmmSyncGameParam {
+                store_id: "cveaa_0041".into(),
+                gamename: "収録作品".into(),
+                parent_pack: Some(DmmPackKey {
+                    store_id: parent.store_id.clone(),
+                    category: case.parent_category.into(),
+                    subcategory: parent.subcategory.clone(),
+                }),
+                ..parent.clone()
+            };
+
+            // Act
+            let result = create_usecase(manager, Arc::new(registrar))
+                .sync_dmm_games(vec![parent, child.clone(), child])
+                .await
+                .unwrap();
+
+            // Assert
+            assert_eq!(result.success_count, case.expected_count, "{}", case.name);
+            assert_eq!(result.new_count, case.expected_count, "{}", case.name);
+        }
+    }
+
+    #[tokio::test]
     async fn sync_dmm_games_親パックキーを保持したまま一回で登録できる() {
         let repos = TestRepositories::default();
         let manager = Arc::new(TestRepositoryManager::new(repos));
 
         let mut mock_registrar = MockWorkRegistrationService::new();
-        mock_registrar
-            .expect_register()
-            .times(1)
-            .returning(|requests: Vec<WorkRegistrationRequest>| {
+        mock_registrar.expect_register().times(1).returning(
+            |requests: Vec<WorkRegistrationRequest>| {
                 assert_eq!(requests.len(), 1);
                 let resolved_keys = requests[0].keys.clone();
                 let parent_pack = requests[0].insert.parent_pack_dmm_key.clone();
@@ -52,7 +124,8 @@ mod tests {
                         is_new_work: true,
                     }])
                 })
-            });
+            },
+        );
 
         let usecase = create_usecase(manager, Arc::new(mock_registrar));
         let result = usecase
@@ -90,10 +163,8 @@ mod tests {
         let manager = Arc::new(TestRepositoryManager::new(repos));
 
         let mut mock_registrar = MockWorkRegistrationService::new();
-        mock_registrar
-            .expect_register()
-            .times(1)
-            .returning(|requests: Vec<WorkRegistrationRequest>| {
+        mock_registrar.expect_register().times(1).returning(
+            |requests: Vec<WorkRegistrationRequest>| {
                 assert_eq!(requests.len(), 1);
                 let resolved_keys = requests[0].keys.clone();
                 assert!(matches!(resolved_keys[0], UniqueWorkKey::Dlsite { .. }));
@@ -105,7 +176,8 @@ mod tests {
                         is_new_work: true,
                     }])
                 })
-            });
+            },
+        );
 
         let usecase = create_usecase(manager, Arc::new(mock_registrar));
         let result = usecase
@@ -129,10 +201,8 @@ mod tests {
         let manager = Arc::new(TestRepositoryManager::new(repos));
 
         let mut mock_registrar = MockWorkRegistrationService::new();
-        mock_registrar
-            .expect_register()
-            .times(1)
-            .returning(|requests: Vec<WorkRegistrationRequest>| {
+        mock_registrar.expect_register().times(1).returning(
+            |requests: Vec<WorkRegistrationRequest>| {
                 assert_eq!(requests.len(), 1);
                 let resolved_keys = requests[0].keys.clone();
                 Box::pin(async move {
@@ -142,7 +212,8 @@ mod tests {
                         is_new_work: false,
                     }])
                 })
-            });
+            },
+        );
 
         let usecase = create_usecase(manager, Arc::new(mock_registrar));
         let result = usecase
@@ -168,10 +239,8 @@ mod tests {
         let manager = Arc::new(TestRepositoryManager::new(repos));
 
         let mut mock_registrar = MockWorkRegistrationService::new();
-        mock_registrar
-            .expect_register()
-            .times(1)
-            .returning(|requests: Vec<WorkRegistrationRequest>| {
+        mock_registrar.expect_register().times(1).returning(
+            |requests: Vec<WorkRegistrationRequest>| {
                 assert_eq!(requests.len(), 1);
                 let resolved_keys = requests[0].keys.clone();
                 Box::pin(async move {
@@ -181,7 +250,8 @@ mod tests {
                         is_new_work: true,
                     }])
                 })
-            });
+            },
+        );
 
         let usecase = create_usecase(manager, Arc::new(mock_registrar));
         let result = usecase
