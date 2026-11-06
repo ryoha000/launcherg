@@ -49,7 +49,8 @@
         use:dialog.modal
       >
         <div
-          class='h-full max-h-full min-h-0 w-full border border-(border-primary solid) rounded-lg bg-bg-primary shadow'
+          class='max-h-full min-h-0 w-full border border-(border-primary solid) rounded-lg bg-bg-primary shadow'
+          class:h-full={fullmodal}
         >
           {@render children?.()}
         </div>

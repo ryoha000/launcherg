@@ -1,7 +1,7 @@
 <script lang='ts'>
   import ButtonIcon from '@/components/UI/ButtonIcon.svelte'
+  import CopyButton from '@/components/UI/CopyButton.svelte'
   import { commandOpenFolder } from '@/lib/command'
-  import { showInfoToast } from '@/lib/toast'
 
   interface PathItem {
     label: string
@@ -14,14 +14,6 @@
 
   const { items }: Props = $props()
 
-  const copyPath = async (path?: string | null) => {
-    if (!path) {
-      return
-    }
-    await navigator.clipboard.writeText(path)
-    showInfoToast('クリップボードにコピーしました')
-  }
-
   const openPath = async (path?: string | null) => {
     if (!path) {
       return
@@ -30,9 +22,7 @@
   }
 
   const rowClass = 'flex min-w-0 items-center gap-2 rounded px-2 py-1'
-  // truncate を使うことで正しく text-overflow: ellipsis にする
-  // ツールチップ付きボタン(2つ)+ギャップ等で約 4.5rem 分をホバー時に確保して、...がボタンの下に隠れないようにする
-  const valueClass = 'truncate min-w-0 flex-1 text-(body2 text-secondary) transition-all group-hover:pr-[4.5rem] group-focus-within:pr-[4.5rem]'
+  const valueClass = 'truncate min-w-0 flex-1 select-text text-(body2 text-secondary)'
 </script>
 
 <div class='grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4'>
@@ -42,18 +32,16 @@
     </div>
     <div class='min-w-0'>
       {#if item.path}
-        <div class='{rowClass} group relative transition-all'>
-          <div class={valueClass}>
+        <div class={rowClass}>
+          <div class={valueClass} title={item.path}>
             {item.path}
           </div>
-          <div class='absolute right-2 top-1/2 flex items-center gap-1 pl-2 opacity-0 transition-opacity -translate-y-1/2 group-focus-within:opacity-100 group-hover:opacity-100'>
-            <ButtonIcon
-              icon='i-material-symbols-content-copy-outline-rounded'
-              onclick={() => copyPath(item.path)}
-              tooltip={{ content: 'コピー' }}
-            />
+          <div class='flex shrink-0 items-center gap-1'>
+            <CopyButton value={item.path} label={`${item.label}の場所をコピー`} />
             <ButtonIcon
               icon='i-material-symbols-folder-open-rounded'
+              ariaLabel={`${item.label}のフォルダを開く`}
+              variant='invisible'
               onclick={() => openPath(item.path)}
               tooltip={{ content: '開く' }}
             />

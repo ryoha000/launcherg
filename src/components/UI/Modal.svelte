@@ -1,5 +1,6 @@
 <script lang='ts'>
   import Button from '@/components/UI/Button.svelte'
+  import ButtonIcon from '@/components/UI/ButtonIcon.svelte'
   import ModalBase from '@/components/UI/ModalBase.svelte'
 
   interface Props {
@@ -19,6 +20,7 @@
     onconfirm?: () => void
     oncancel?: () => void
     onclose?: () => void
+    onback?: () => void
   }
 
   const {
@@ -38,6 +40,7 @@
     onconfirm,
     oncancel,
     onclose,
+    onback,
   }: Props = $props()
 </script>
 
@@ -47,12 +50,16 @@
   {fullmodal}
   {onclose}
 >
-  <div class='grid grid-rows-[min-content_1fr_min-content] h-full'>
+  <div class='grid grid-rows-[min-content_1fr_min-content] max-h-[calc(100dvh-6rem)] min-h-0' class:h-full={fullmodal}>
     <div
       class='flex items-center border-(b-1px border-primary solid) rounded-t-lg bg-bg-secondary {headerClass}'
+      data-modal-header
     >
-      <div class='px-4 text-(body text-primary) font-medium'>
-        {title}
+      <div class='min-w-0 flex flex-1 items-center gap-2 px-4'>
+        {#if onback}
+          <ButtonIcon icon='i-material-symbols-arrow-back-rounded' ariaLabel='戻る' tooltip={{ content: '戻る' }} variant='invisible' onclick={onback} />
+        {/if}
+        <h2 class='text-(body text-primary) font-medium'>{title}</h2>
       </div>
       <button
         onclick={onclose}

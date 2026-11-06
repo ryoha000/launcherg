@@ -8,15 +8,15 @@ import { defineConfig } from '@unocss/vite'
 
 export default defineConfig({
   content: {
-    pipeline: {
-      include: ['src/**/*.{svelte,ts}'],
-    },
+    filesystem: ['src/**/*.{svelte,ts}'],
+    // Route definitions also contain icon classes. The default pipeline skips .ts.
+    pipeline: { include: [/\.(svelte|[jt]sx?|html)($|\?)/] },
   },
+  extractors: [extractorSvelte()],
   presets: [
     presetAttributify(),
     presetWind(),
     presetIcons(),
-    extractorSvelte(),
     presetWebFonts({
       fonts: {
         sans: [

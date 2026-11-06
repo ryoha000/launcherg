@@ -50,7 +50,9 @@
       ? 'border-b-transparent bg-bg-primary'
       : 'bg-bg-disabled hover:bg-bg-primary'}"
   >
-    <div class='{tabIcon} h-5 w-5 flex-shrink-0'></div>
+    {#if tabIcon}
+      <div aria-hidden='true' data-tab-icon class='{tabIcon} h-5 w-5 flex-shrink-0' class:text-text-secondary={selected} class:text-text-primary={!selected}></div>
+    {/if}
     <div
       class="overflow-hidden text-ellipsis whitespace-nowrap text-body2 {selected
         ? 'text-text-primary'

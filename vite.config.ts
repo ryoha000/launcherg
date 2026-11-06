@@ -1,7 +1,6 @@
 import * as process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
-import extractorSvelte from '@unocss/extractor-svelte'
 import sveltePreprocess from 'svelte-preprocess'
 import UnoCSS from 'unocss/vite'
 import { defineConfig } from 'vite'
@@ -9,10 +8,7 @@ import { defineConfig } from 'vite'
 // https://vitejs.dev/config/
 export default defineConfig(({
   plugins: [
-    UnoCSS({
-      extractors: [extractorSvelte()],
-      /* more options */
-    }),
+    UnoCSS(),
     svelte({
       preprocess: [
         sveltePreprocess({

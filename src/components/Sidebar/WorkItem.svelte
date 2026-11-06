@@ -10,6 +10,11 @@
   const { work }: Props = $props()
 
   const iconSrc = $derived(work.icon?.path ? convertFileSrc(work.icon.path) : '')
+  let failed = $state(false)
+  $effect(() => {
+    if (iconSrc)
+      failed = false
+  })
 </script>
 
 <div
@@ -20,12 +25,13 @@
     class='h-12 w-full flex flex-(1) items-center gap-2 pr-2'
     use:route
   >
-    <img
+    {#if iconSrc && !failed}<img
       alt='{work.title}_icon'
       src={iconSrc}
       class='h-10 w-10 rounded'
       loading='lazy'
-    />
+      onerror={() => failed = true}
+    />{:else}<div class='h-10 w-10 flex shrink-0 items-center justify-center rounded bg-bg-secondary text-text-tertiary'><div class='i-material-symbols-sports-esports-outline-rounded h-6 w-6'></div></div>{/if}
     <div class='max-h-full text-(body text-primary) font-bold'>
       {work.title}
     </div>

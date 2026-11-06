@@ -49,6 +49,7 @@
   </div>
   <Button
     leftIcon='i-material-symbols-folder-outline-rounded'
+    ariaLabel={label ? `${label}を選択` : directory ? 'フォルダを選択' : 'ファイルを選択'}
     onclick={openDialog}
   />
 </div>

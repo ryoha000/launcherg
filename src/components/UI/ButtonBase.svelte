@@ -5,6 +5,7 @@
 
   interface Props {
     appendClass?: string
+    ariaLabel?: string
     type?: 'button' | 'submit' | undefined
     tooltip?: Partial<TippyOption> | undefined
     disabled?: boolean
@@ -15,6 +16,7 @@
 
   let {
     appendClass = '',
+    ariaLabel = undefined,
     type = undefined,
     tooltip = undefined,
     disabled = false,
@@ -23,22 +25,23 @@
     onclick,
   }: Props = $props()
 
-  const tooltipAction = (node: HTMLElement) => {
-    if (!tooltip) {
-      return
-    }
-
-    const tp = tippy(node, tooltip)
-
+  const tooltipAction = (node: HTMLElement, options: Partial<TippyOption> | undefined) => {
+    let tp = options ? tippy(node, options) : undefined
     return {
-      update() {
-        if (!tooltip) {
-          return
+      update(next: Partial<TippyOption> | undefined) {
+        if (!next) {
+          tp?.destroy()
+          tp = undefined
         }
-        tp.setProps(tooltip)
+        else if (tp) {
+          tp.setProps(next)
+        }
+        else {
+          tp = tippy(node, next)
+        }
       },
       destroy() {
-        tp.destroy()
+        tp?.destroy()
       },
     }
   }
@@ -47,6 +50,8 @@
     switch (variant) {
       case 'normal':
         return 'bg-bg-button border-(~ border-button opacity-10 solid) text-text-primary hover:(border-border-button-hover bg-bg-button-hover)'
+      case 'invisible':
+        return 'bg-transparent text-text-secondary hover:bg-bg-button-hover'
       case 'accent':
         return 'bg-bg-button border-(~ border-button opacity-10 solid) text-accent-accent hover:(border-accent-accent bg-accent-accent text-text-secondary)'
       case 'error':
@@ -64,9 +69,10 @@
 </script>
 
 <button
-  use:tooltipAction
+  use:tooltipAction={tooltip}
   {type}
   {disabled}
+  aria-label={ariaLabel}
   class={`rounded transition-all ${buttonVariantClass} ${appendClass}`}
   {onclick}
 >

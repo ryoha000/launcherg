@@ -9,6 +9,7 @@
     rightIcon?: string
     appendClass?: string
     text?: string
+    ariaLabel?: string
     type?: 'button' | 'submit' | undefined
     tooltip?: Partial<TippyOption> | undefined
     variant?: Variant
@@ -23,6 +24,7 @@
     rightIcon = '',
     appendClass = '',
     text = '',
+    ariaLabel = undefined,
     type = undefined,
     tooltip = undefined,
     variant = 'normal',
@@ -51,6 +53,7 @@
   {tooltip}
   {disabled}
   {onclick}
+  {ariaLabel}
 >
   {#if leftIcon}
     <div class={`${iconVarinatClass} ${iconSizeClass} ${leftIcon}`}></div>
