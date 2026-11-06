@@ -69,6 +69,21 @@ pub trait MetadataExtractor {
     fn enrich(&self, c: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork>;
 }
 
+/// 実行せずに取得できる、起動先と実行ファイルの情報。
+#[derive(Clone, Debug)]
+pub struct LaunchMetadata {
+    pub target: PathBuf,
+    pub product_name: String,
+    pub file_description: String,
+    pub has_arguments: bool,
+}
+
+#[mockall::automock]
+pub trait LaunchMetadataReader: Send + Sync {
+    /// 解決不能・非実行ファイルは自動同定の対象外。
+    fn read(&self, candidate: &WorkCandidate) -> anyhow::Result<Option<LaunchMetadata>>;
+}
+
 pub enum WorkCandidateOrResolvedWork {
     Candidate(WorkCandidate),
     Resolved(ResolvedWork),

@@ -38,6 +38,11 @@ impl Default for MatcherConfig {
 pub trait GameMatcher {
     /// 複数の文字列でゲーム候補を検索する
     fn find_candidates(&self, queries: &[String]) -> Vec<(AllGameCacheOne, f32)>;
+    /// 自動登録用。表記差と明示的な副題のみを扱い、曖昧な候補もすべて返す。
+    fn find_scan_candidates(&self, query: &str) -> Vec<(AllGameCacheOne, f32)> {
+        let _ = query;
+        Vec::new()
+    }
     /// AllGameCache を更新する（読み書き分離のため RwLock を用いる）
     fn update_all_game_cache(&self, new_cache: AllGameCache);
 }
@@ -52,6 +57,7 @@ pub struct Matcher {
     // 正規化キー -> id の O(1) 近似 index（完全一致用）
     normalized_index: RwLock<HashMap<String, i32>>,
     ngram_index: RwLock<NGramIndex>,
+    scan_titles: RwLock<super::scan_titles::ScanTitleIndex>,
 }
 
 impl Matcher {
@@ -65,12 +71,15 @@ impl Matcher {
             .collect();
         let index = Self::build_normalized_index(&normalized_game_cache);
         let ngram_index = NGramIndex::build(&normalized_game_cache, 2);
+        let scan_titles =
+            super::scan_titles::ScanTitleIndex::new(&game_cache, &config.ignore_game_ids);
         Self {
             game_cache: RwLock::new(game_cache),
             config,
             query_cache: RwLock::new(HashMap::new()),
             normalized_index: RwLock::new(index),
             ngram_index: RwLock::new(ngram_index),
+            scan_titles: RwLock::new(scan_titles),
         }
     }
 
@@ -201,6 +210,13 @@ impl Matcher {
 }
 
 impl GameMatcher for Matcher {
+    fn find_scan_candidates(&self, query: &str) -> Vec<(AllGameCacheOne, f32)> {
+        self.scan_titles
+            .read()
+            .map(|index| index.find(query))
+            .unwrap_or_default()
+    }
+
     fn find_candidates(&self, queries: &[String]) -> Vec<(AllGameCacheOne, f32)> {
         // 読み取りロックを取得してスナップショット参照を直接使用（クローンを避ける）
         let cache_guard = match self.game_cache.read() {
@@ -258,6 +274,12 @@ impl GameMatcher for Matcher {
         self.clear_cache();
         // 正規化インデックスを再構築
         if let Ok(cache_guard) = self.game_cache.read() {
+            if let Ok(mut index) = self.scan_titles.write() {
+                *index = super::scan_titles::ScanTitleIndex::new(
+                    &cache_guard,
+                    &self.config.ignore_game_ids,
+                );
+            }
             let new_index = Self::build_normalized_index(&cache_guard);
             if let Ok(mut idx) = self.normalized_index.write() {
                 *idx = new_index;

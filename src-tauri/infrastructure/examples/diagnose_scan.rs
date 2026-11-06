@@ -3,10 +3,9 @@ use std::{path::PathBuf, sync::Arc};
 use domain::{
     all_game_cache::AllGameCacheOne,
     game_matcher::Matcher,
-    scan::{
-        CandidateKind, FileSystem, MetadataExtractor, WorkCandidate, WorkCandidateOrResolvedWork,
-    },
+    scan::{CandidateKind, FileSystem, WorkCandidate, WorkCandidateOrResolvedWork},
 };
+use futures::{stream, StreamExt};
 use infrastructure::{
     heuristic_metadata_extractor::HeuristicMetadataExtractor, local_file_system::LocalFileSystem,
 };
@@ -44,7 +43,8 @@ async fn main() -> anyhow::Result<()> {
             .map(|(id, name)| AllGameCacheOne::new(id, name))
             .collect(),
     );
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(matcher));
+    let extractor = Arc::new(HeuristicMetadataExtractor::new(Arc::new(matcher)));
+    let mut inputs = Vec::new();
     if registered {
         let rows: Vec<(String, String, Option<i32>, String)> = sqlx::query_as(
             "SELECT w.id, w.title, m.erogamescape_id, p.path
@@ -65,14 +65,30 @@ async fn main() -> anyhow::Result<()> {
                 Some(ext) if ext.eq_ignore_ascii_case("exe") => CandidateKind::Exe,
                 _ => continue,
             };
-            let mut result = diagnose(&extractor, WorkCandidate::new(path, kind))?;
-            result["registeredWork"] =
-                serde_json::json!({"id": id, "title": title, "egsId": egs_id});
-            println!("{result}");
+            inputs.push((
+                WorkCandidate::new(path, kind),
+                Some(serde_json::json!({"id": id, "title": title, "egsId": egs_id})),
+            ));
         }
     }
     for candidate in LocalFileSystem.walk_dir(&roots, None)? {
-        println!("{}", diagnose(&extractor, candidate)?);
+        inputs.push((candidate, None));
+    }
+    // 本番同様 blocking プールで読む。診断では I/O を8件に制限し、出力順は維持。
+    let mut results = stream::iter(inputs)
+        .map(|(candidate, registered_work)| {
+            let extractor = extractor.clone();
+            tokio::task::spawn_blocking(move || -> anyhow::Result<serde_json::Value> {
+                let mut result = diagnose(&extractor, candidate)?;
+                if let Some(work) = registered_work {
+                    result["registeredWork"] = work;
+                }
+                Ok(result)
+            })
+        })
+        .buffered(8);
+    while let Some(result) = results.next().await {
+        println!("{}", result??);
     }
     Ok(())
 }
@@ -82,7 +98,8 @@ fn diagnose(
     candidate: WorkCandidate,
 ) -> anyhow::Result<serde_json::Value> {
     let exists = candidate.path.exists();
-    let mut result = match extractor.enrich(candidate)? {
+    let (recognition, diagnostic) = extractor.diagnose(candidate);
+    let mut result = match recognition {
         WorkCandidateOrResolvedWork::Candidate(candidate) => serde_json::json!({
             "path": candidate.path, "matched": false,
         }),
@@ -92,5 +109,6 @@ fn diagnose(
         }),
     };
     result["pathExists"] = exists.into();
+    result["diagnostic"] = serde_json::to_value(diagnostic)?;
     Ok(result)
 }

@@ -142,3 +142,81 @@ fn find_candidates_英字識別子を落として本編に紐づけない() {
         );
     }
 }
+
+#[test]
+fn find_scan_candidates_固定別名や類似度に頼らず同名候補を保持する() {
+    struct Case {
+        query: &'static str,
+        expected: Vec<i32>,
+    }
+    let catalog = vec![
+        AllGameCacheOne::new(1, "星空☆物語２".into()),
+        AllGameCacheOne::new(2, "同名作品".into()),
+        AllGameCacheOne::new(3, "同名 作品".into()),
+        AllGameCacheOne::new(4, "月夜の物語 ～第一章～".into()),
+        AllGameCacheOne::new(5, "月夜の物語 ～第二章～".into()),
+        AllGameCacheOne::new(2644, "RUN".into()),
+        AllGameCacheOne::new(27123, "pieces/渡り鳥のソムニウム".into()),
+    ];
+    let cases = [
+        Case {
+            query: "星空物語2",
+            expected: vec![1],
+        },
+        Case {
+            query: "星空物語",
+            expected: vec![],
+        },
+        Case {
+            query: "星空物語3",
+            expected: vec![],
+        },
+        Case {
+            query: "星空物語2GB",
+            expected: vec![],
+        },
+        Case {
+            query: "星空物語2+",
+            expected: vec![],
+        },
+        Case {
+            query: "同名作品",
+            expected: vec![2, 3],
+        },
+        Case {
+            query: "月夜の物語",
+            expected: vec![4, 5],
+        },
+        Case {
+            query: "月夜の物語 ～第一章～",
+            expected: vec![4],
+        },
+        Case {
+            query: "run",
+            expected: vec![],
+        },
+        Case {
+            query: "pieces",
+            expected: vec![27123],
+        },
+    ];
+    let mut config = MatcherConfig::default();
+    config.exact_mappings.clear();
+    let matcher = Matcher::new(catalog.clone(), config);
+    for refreshed in [false, true] {
+        if refreshed {
+            matcher.update_all_game_cache(catalog.clone());
+        }
+        for case in &cases {
+            let mut ids: Vec<_> = matcher
+                .find_scan_candidates(case.query)
+                .into_iter()
+                .map(|(game, _)| game.id)
+                .collect();
+            ids.sort_unstable();
+            assert_eq!(ids, case.expected, "{}, refreshed={refreshed}", case.query);
+        }
+    }
+    matcher.update_all_game_cache(vec![]);
+    assert!(matcher.find_scan_candidates("同名作品").is_empty());
+}

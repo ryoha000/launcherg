@@ -1,224 +1,382 @@
-use std::sync::Arc;
-
-use domain::all_game_cache::AllGameCacheOne;
-use domain::game_matcher::MockGameMatcher;
-use domain::scan::{CandidateKind, MetadataExtractor, WorkCandidate, WorkCandidateOrResolvedWork};
-
-use super::HeuristicMetadataExtractor;
+use super::*;
+use domain::{
+    all_game_cache::AllGameCacheOne,
+    game_matcher::Matcher,
+    scan::{LaunchMetadata, MockLaunchMetadataReader},
+};
 
 #[test]
-fn enrich_汎用フォルダ名を作品名として登録しない() {
+fn enrich_複数の独立した根拠で一意に確定できる場合だけ登録する() {
     struct Case {
+        label: &'static str,
         path: &'static str,
-        kind: CandidateKind,
-        expected_id: Option<i32>,
+        target: &'static str,
+        product: &'static str,
+        description: &'static str,
+        expected: Option<i32>,
     }
     let cases = [
         Case {
-            path: "G:/game/riruka/riruka_dl/image/riruka.exe",
-            kind: CandidateKind::Exe,
-            expected_id: None,
+            label: "実体名と配置先",
+            path: r"C:\games\星空の物語\星空の物語.exe",
+            target: r"C:\games\星空の物語\星空の物語.exe",
+            product: "",
+            description: "",
+            expected: Some(1),
         },
         Case {
-            path: "C:/games/data/unknown.exe",
-            kind: CandidateKind::Exe,
-            expected_id: None,
+            label: "リンク名と実際の配置先",
+            path: r"C:\StartMenu\メーカー\星空の物語の起動.lnk",
+            target: r"C:\games\星空の物語\BGI.exe",
+            product: "",
+            description: "",
+            expected: Some(1),
         },
         Case {
-            path: "C:/games/image/実際の作品.exe",
-            kind: CandidateKind::Exe,
-            expected_id: Some(50000),
+            label: "汎用リンク名でも製品と配置先を使う",
+            path: r"C:\StartMenu\起動.lnk",
+            target: r"C:\games\星空の物語\Game.exe",
+            product: "星空の物語",
+            description: "Game engine",
+            expected: Some(1),
         },
         Case {
-            path: "C:/games/image/image.exe",
-            kind: CandidateKind::Exe,
-            expected_id: Some(29685),
+            label: "実体名と製品情報",
+            path: r"C:\games\unknown\星空の物語.exe",
+            target: r"C:\games\unknown\星空の物語.exe",
+            product: "星空の物語",
+            description: "",
+            expected: Some(1),
         },
         Case {
-            path: "C:/Start Menu/Programs/image.lnk",
-            kind: CandidateKind::Shortcut,
-            expected_id: Some(29685),
+            label: "祖父母フォルダで補完",
+            path: r"C:\StartMenu\星空の物語.lnk",
+            target: r"C:\games\星空の物語\launch\Game.exe",
+            product: "",
+            description: "",
+            expected: Some(1),
         },
         Case {
-            path: "C:/Start Menu/Programs/System Tools/Run.lnk",
-            kind: CandidateKind::Shortcut,
-            expected_id: None,
+            label: "親フォルダだけでは採用しない",
+            path: r"C:\games\image\工具.exe",
+            target: r"C:\games\image\工具.exe",
+            product: "",
+            description: "",
+            expected: None,
         },
         Case {
-            path: "C:/Start Menu/Programs/スマガ/トラブルシューティング.lnk",
-            kind: CandidateKind::Shortcut,
-            expected_id: None,
+            label: "名前だけでは採用しない",
+            path: r"C:\StartMenu\星空の物語.lnk",
+            target: r"C:\tools\unknown.exe",
+            product: "",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "メーカー名は根拠にしない",
+            path: r"C:\StartMenu\image\unknown.lnk",
+            target: r"C:\games\other\unknown.exe",
+            product: "",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "製品名と説明は一票",
+            path: r"C:\games\unknown\Game.exe",
+            target: r"C:\games\unknown\Game.exe",
+            product: "星空の物語",
+            description: "星空の物語",
+            expected: None,
+        },
+        Case {
+            label: "祖父母と親は一票",
+            path: r"C:\星空の物語\星空の物語\Game.exe",
+            target: r"C:\星空の物語\星空の物語\Game.exe",
+            product: "",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "名前と実体の矛盾は保留",
+            path: r"C:\StartMenu\星空の物語.lnk",
+            target: r"C:\games\星空の物語2\星空の物語2.exe",
+            product: "",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "製品情報の矛盾は保留",
+            path: r"C:\games\星空の物語\星空の物語.exe",
+            target: r"C:\games\星空の物語\星空の物語.exe",
+            product: "星空の物語2",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "近いだけのタイトルは保留",
+            path: r"C:\games\星空の物語改\星空の物語改.exe",
+            target: r"C:\games\星空の物語改\星空の物語改.exe",
+            product: "",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "続編を本編にしない",
+            path: r"C:\games\星空の物語3\星空の物語3.exe",
+            target: r"C:\games\星空の物語3\星空の物語3.exe",
+            product: "",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "補助ツールを採用しない",
+            path: r"C:\StartMenu\星空の物語.lnk",
+            target: r"C:\games\星空の物語\SupportTools.exe",
+            product: "星空の物語",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "同名作品は保留",
+            path: r"C:\games\同名作品\同名作品.exe",
+            target: r"C:\games\同名作品\同名作品.exe",
+            product: "同名作品",
+            description: "",
+            expected: None,
+        },
+        Case {
+            label: "副題を別根拠で絞る",
+            path: r"C:\StartMenu\月夜の物語.lnk",
+            target: r"C:\games\月夜の物語 ～第一章～\Game.exe",
+            product: "",
+            description: "",
+            expected: Some(5),
+        },
+        Case {
+            label: "副題が未確定なら保留",
+            path: r"C:\StartMenu\月夜の物語.lnk",
+            target: r"C:\games\月夜の物語\Game.exe",
+            product: "",
+            description: "",
+            expected: None,
         },
     ];
-    let matcher = domain::game_matcher::Matcher::with_default_config(vec![
-        AllGameCacheOne::new(29685, "image".into()),
-        AllGameCacheOne::new(50000, "実際の作品".into()),
-        AllGameCacheOne::new(50001, "data".into()),
-        AllGameCacheOne::new(2644, "RUN".into()),
-        AllGameCacheOne::new(7285, "ねこシューティング".into()),
-    ]);
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(matcher));
     for case in cases {
-        let result = extractor
-            .enrich(WorkCandidate::new(case.path.into(), case.kind))
-            .unwrap();
-        let actual = match result {
-            WorkCandidateOrResolvedWork::Resolved(work) => Some(work.egs_id),
-            WorkCandidateOrResolvedWork::Candidate(_) => None,
+        // Arrange
+        let catalog = [
+            (1, "星空の物語"),
+            (2, "星空の物語2"),
+            (3, "image"),
+            (4, "同名作品"),
+            (7, "同名作品"),
+            (5, "月夜の物語 ～第一章～"),
+            (6, "月夜の物語 ～第二章～"),
+        ]
+        .into_iter()
+        .map(|(id, name)| AllGameCacheOne::new(id, name.into()))
+        .collect();
+        let mut reader = MockLaunchMetadataReader::new();
+        let metadata = LaunchMetadata {
+            target: case.target.into(),
+            product_name: case.product.into(),
+            file_description: case.description.into(),
+            has_arguments: false,
         };
-        assert_eq!(actual, case.expected_id, "{}", case.path);
-    }
-}
-
-#[test]
-fn enrich_メーカーのフォルダを別作品として登録しない() {
-    struct Case {
-        path: &'static str,
-        kind: CandidateKind,
-        expected_id: Option<i32>,
-    }
-    let cases = [
-        Case { path: "C:/Start Menu/Programs/みるくふぁくとりー/おっぱいバニー学園.lnk", kind: CandidateKind::Shortcut, expected_id: None },
-        Case { path: "C:/Start Menu/Programs/みるくふぁくとりー/おっぱいスパイ学園.lnk", kind: CandidateKind::Shortcut, expected_id: None },
-        Case { path: "C:/games/みるくふぁくとりー/おっぱいスパイ学園.exe", kind: CandidateKind::Exe, expected_id: None },
-        Case { path: "C:/Start Menu/Programs/みるくりーむ/未知のゲーム.lnk", kind: CandidateKind::Shortcut, expected_id: None },
-        Case { path: "C:/Start Menu/Programs/メーカー/みるくりーむ.lnk", kind: CandidateKind::Shortcut, expected_id: Some(8581) },
-        Case { path: "C:/games/みるくりーむ/BootStrap.exe", kind: CandidateKind::Exe, expected_id: Some(8581) },
-        Case { path: "C:/Start Menu/Programs/みるくりーむ/もっと!孕ませ!炎のおっぱい異世界 おっぱいスパイ学園.lnk", kind: CandidateKind::Shortcut, expected_id: Some(40723) },
-    ];
-    let matcher = domain::game_matcher::Matcher::with_default_config(vec![
-        AllGameCacheOne::new(8581, "みるくりーむ".into()),
-        AllGameCacheOne::new(
-            37607,
-            "もっと!孕ませ!炎のおっぱい異世界おっぱいバニー学園!".into(),
-        ),
-        AllGameCacheOne::new(
-            40723,
-            "もっと!孕ませ!炎のおっぱい異世界 おっぱいスパイ学園".into(),
-        ),
-    ]);
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(matcher));
-
-    for case in cases {
-        let candidate = WorkCandidate::new(case.path.into(), case.kind);
+        reader
+            .expect_read()
+            .times(1)
+            .returning(move |_| Ok(Some(metadata.clone())));
+        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+            Arc::new(Matcher::with_default_config(catalog)),
+            Arc::new(reader),
+        );
+        let kind = if case.path.ends_with("lnk") {
+            CandidateKind::Shortcut
+        } else {
+            CandidateKind::Exe
+        };
+        let candidate = WorkCandidate::new(case.path.into(), kind);
+        // Act
         let result = extractor.enrich(candidate.clone()).unwrap();
-        let actual_id = match result {
-            WorkCandidateOrResolvedWork::Resolved(work) => Some(work.egs_id),
-            WorkCandidateOrResolvedWork::Candidate(actual) => {
-                assert_eq!(actual, candidate);
+        // Assert
+        let actual = match result {
+            WorkCandidateOrResolvedWork::Resolved(work) => {
+                assert_eq!(work.candidate, candidate);
+                Some(work.egs_id)
+            }
+            WorkCandidateOrResolvedWork::Candidate(work) => {
+                assert_eq!(work, candidate);
                 None
             }
         };
-        assert_eq!(actual_id, case.expected_id, "{}", case.path);
+        assert_eq!(actual, case.expected, "{}", case.label);
     }
 }
 
-fn wc<P: Into<std::path::PathBuf>>(p: P) -> WorkCandidate {
-    WorkCandidate::new(p.into(), CandidateKind::Exe)
-}
-
 #[test]
-fn 正常系_候補ヒット_最初の候補を採用する() {
-    let mut mock = MockGameMatcher::new();
-    mock.expect_find_candidates()
-        .withf(|qs| qs == &vec!["pieces".to_string(), "pieces".to_string()])
-        .times(1)
-        .returning_st(|_| {
-            vec![(
-                AllGameCacheOne::new(27123, "pieces/渡り鳥のソムニウム".to_string()),
-                0.95,
-            )]
+fn enrich_情報取得の失敗や未解決を自動登録しない() {
+    for error in [false, true] {
+        let mut reader = MockLaunchMetadataReader::new();
+        reader.expect_read().times(1).returning(move |_| {
+            if error {
+                Err(anyhow::anyhow!("unreadable"))
+            } else {
+                Ok(None)
+            }
         });
-
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(mock));
-    let c = wc("W:\\others\\software\\Whirlpool\\pieces\\pieces.exe");
-
-    let res = extractor.enrich(c.clone()).unwrap();
-    match res {
-        WorkCandidateOrResolvedWork::Resolved(r) => {
-            assert_eq!(r.title, "pieces/渡り鳥のソムニウム");
-            assert_eq!(r.egs_id, 27123);
-            assert_eq!(r.candidate, c);
-            assert!((r.distance - 0.95).abs() < 1e-6);
-        }
-        _ => panic!("expected Resolved"),
+        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+            Arc::new(Matcher::with_default_config(vec![])),
+            Arc::new(reader),
+        );
+        let result = extractor
+            .enrich(WorkCandidate::new(
+                r"C:\missing.lnk".into(),
+                CandidateKind::Shortcut,
+            ))
+            .unwrap();
+        assert!(matches!(result, WorkCandidateOrResolvedWork::Candidate(_)));
     }
 }
 
 #[test]
-fn 正常系_候補なし_そのままcandidateを返す() {
-    let mut mock = MockGameMatcher::new();
-    mock.expect_find_candidates()
-        .withf(|qs| qs == &vec!["pieces".to_string(), "pieces".to_string()])
-        .times(1)
-        .returning_st(|_| vec![]);
-
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(mock));
-    let c = wc("W:\\others\\software\\Whirlpool\\pieces\\pieces.exe");
-
-    let res = extractor.enrich(c.clone()).unwrap();
-    match res {
-        WorkCandidateOrResolvedWork::Candidate(cc) => {
-            assert_eq!(cc, c);
-        }
-        _ => panic!("expected Candidate"),
+fn enrich_引数付きリンクは実体側の根拠が揃うときだけ登録する() {
+    struct Case {
+        product: &'static str,
+        expected: bool,
     }
-}
-
-#[test]
-fn 抽出エラー時_マッチャは呼ばれずcandidateを返す() {
-    let mut mock = MockGameMatcher::new();
-    mock.expect_find_candidates().never();
-
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(mock));
-    let c = wc("C:\\test\\install.exe");
-
-    let res = extractor.enrich(c.clone()).unwrap();
-    match res {
-        WorkCandidateOrResolvedWork::Candidate(cc) => assert_eq!(cc, c),
-        _ => panic!("expected Candidate"),
-    }
-}
-
-#[test]
-fn スキップ対象ファイル名時_マッチャは呼ばれずcandidateを返す() {
-    let mut mock = MockGameMatcher::new();
-    mock.expect_find_candidates().never();
-
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(mock));
-    let c = wc("C:\\Program Files\\Game\\start.exe");
-
-    let res = extractor.enrich(c.clone()).unwrap();
-    match res {
-        WorkCandidateOrResolvedWork::Candidate(cc) => assert_eq!(cc, c),
-        _ => panic!("expected Candidate"),
-    }
-}
-
-#[test]
-fn 複数候補時_先頭候補を採用する() {
-    let mut mock = MockGameMatcher::new();
-    mock.expect_find_candidates()
-        .withf(|qs| qs == &vec!["pieces".to_string(), "pieces".to_string()])
-        .times(1)
-        .returning_st(|_| {
-            vec![
-                (AllGameCacheOne::new(1, "A".to_string()), 0.8),
-                (AllGameCacheOne::new(2, "B".to_string()), 0.7),
-            ]
+    for case in [
+        Case {
+            product: "",
+            expected: false,
+        },
+        Case {
+            product: "星空の物語 Launcher",
+            expected: true,
+        },
+    ] {
+        let mut reader = MockLaunchMetadataReader::new();
+        reader.expect_read().returning(move |_| {
+            Ok(Some(LaunchMetadata {
+                target: r"C:\games\星空の物語\BootStrap.exe".into(),
+                product_name: case.product.into(),
+                file_description: "".into(),
+                has_arguments: true,
+            }))
         });
+        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+            Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
+                1,
+                "星空の物語".into(),
+            )])),
+            Arc::new(reader),
+        );
+        let result = extractor
+            .enrich(WorkCandidate::new(
+                r"C:\StartMenu\星空の物語.lnk".into(),
+                CandidateKind::Shortcut,
+            ))
+            .unwrap();
+        assert_eq!(
+            matches!(result, WorkCandidateOrResolvedWork::Resolved(_)),
+            case.expected
+        );
+    }
+}
 
-    let extractor = HeuristicMetadataExtractor::new(Arc::new(mock));
-    let c = wc("W:\\others\\software\\Whirlpool\\pieces\\pieces.exe");
+#[test]
+fn enrich_省略名だけの一致やメーカー階層で誤認しない() {
+    struct Case {
+        path: &'static str,
+        target: &'static str,
+        product: &'static str,
+        expected: Option<i32>,
+    }
+    let cases = [
+        Case {
+            path: r"C:\games\beast\beast.exe",
+            target: r"C:\games\beast\beast.exe",
+            product: "beast for Windows",
+            expected: None,
+        },
+        Case {
+            path: r"C:\games\Liar\星空の物語\星空の物語.exe",
+            target: r"C:\games\Liar\星空の物語\星空の物語.exe",
+            product: "",
+            expected: Some(1),
+        },
+        Case {
+            path: r"C:\games\星空の物語\エンジン設定.lnk",
+            target: r"C:\games\星空の物語\Game.exe",
+            product: "星空の物語",
+            expected: None,
+        },
+    ];
+    for case in cases {
+        let mut reader = MockLaunchMetadataReader::new();
+        let data = LaunchMetadata {
+            target: case.target.into(),
+            product_name: case.product.into(),
+            file_description: "".into(),
+            has_arguments: false,
+        };
+        reader
+            .expect_read()
+            .returning(move |_| Ok(Some(data.clone())));
+        let catalog = [
+            (1, "星空の物語"),
+            (2, "BEAST ～異世界の物語～"),
+            (3, "LiAR -Another Story-"),
+        ]
+        .into_iter()
+        .map(|(id, name)| AllGameCacheOne::new(id, name.into()))
+        .collect();
+        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+            Arc::new(Matcher::with_default_config(catalog)),
+            Arc::new(reader),
+        );
+        let kind = if case.path.ends_with(".lnk") {
+            CandidateKind::Shortcut
+        } else {
+            CandidateKind::Exe
+        };
+        let (result, _) = extractor.diagnose(WorkCandidate::new(case.path.into(), kind));
+        let actual = match result {
+            WorkCandidateOrResolvedWork::Resolved(work) => Some(work.egs_id),
+            _ => None,
+        };
+        assert_eq!(actual, case.expected, "{}", case.path);
+    }
+}
 
-    let res = extractor.enrich(c.clone()).unwrap();
-    match res {
-        WorkCandidateOrResolvedWork::Resolved(r) => {
-            assert_eq!(r.title, "A");
-            assert_eq!(r.egs_id, 1);
-            assert_eq!(r.candidate, c);
-            assert!((r.distance - 0.8).abs() < 1e-6);
-        }
-        _ => panic!("expected Resolved"),
+#[test]
+fn enrich_未収録の続編や追加版らしい名前を古い製品情報で上書きしない() {
+    for suffix in ["2", "GB", "+", "完全版"] {
+        let mut reader = MockLaunchMetadataReader::new();
+        let target = format!(r"C:\games\星空の物語\星空の物語{suffix}.exe");
+        reader.expect_read().returning(move |_| {
+            Ok(Some(LaunchMetadata {
+                target: target.clone().into(),
+                product_name: "星空の物語".into(),
+                file_description: "".into(),
+                has_arguments: false,
+            }))
+        });
+        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+            Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
+                1,
+                "星空の物語".into(),
+            )])),
+            Arc::new(reader),
+        );
+        let result = extractor
+            .enrich(WorkCandidate::new(
+                r"C:\StartMenu\星空の物語.lnk".into(),
+                CandidateKind::Shortcut,
+            ))
+            .unwrap();
+        assert!(
+            matches!(result, WorkCandidateOrResolvedWork::Candidate(_)),
+            "{suffix}"
+        );
     }
 }
