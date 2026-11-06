@@ -177,6 +177,9 @@ fn enrich_複数の独立した根拠で一意に確定できる場合だけ登�
         .collect();
         let mut reader = MockLaunchMetadataReader::new();
         let metadata = LaunchMetadata {
+            arguments: String::new(),
+            installed_product_name: None,
+            installation: None,
             target: case.target.into(),
             product_name: case.product.into(),
             file_description: case.description.into(),
@@ -204,6 +207,7 @@ fn enrich_複数の独立した根拠で一意に確定できる場合だけ登�
                 assert_eq!(work.candidate, candidate);
                 Some(work.egs_id)
             }
+            WorkCandidateOrResolvedWork::Recognized(_) => panic!("unexpected installation"),
             WorkCandidateOrResolvedWork::Candidate(work) => {
                 assert_eq!(work, candidate);
                 None
@@ -257,6 +261,9 @@ fn enrich_引数付きリンクは実体側の根拠が揃うときだけ登録�
         let mut reader = MockLaunchMetadataReader::new();
         reader.expect_read().returning(move |_| {
             Ok(Some(LaunchMetadata {
+                arguments: String::new(),
+                installed_product_name: None,
+                installation: None,
                 target: r"C:\games\星空の物語\BootStrap.exe".into(),
                 product_name: case.product.into(),
                 file_description: "".into(),
@@ -314,6 +321,9 @@ fn enrich_省略名だけの一致やメーカー階層で誤認しない() {
     for case in cases {
         let mut reader = MockLaunchMetadataReader::new();
         let data = LaunchMetadata {
+            arguments: String::new(),
+            installed_product_name: None,
+            installation: None,
             target: case.target.into(),
             product_name: case.product.into(),
             file_description: "".into(),
@@ -355,6 +365,9 @@ fn enrich_未収録の続編や追加版らしい名前を古い製品情報で�
         let target = format!(r"C:\games\星空の物語\星空の物語{suffix}.exe");
         reader.expect_read().returning(move |_| {
             Ok(Some(LaunchMetadata {
+                arguments: String::new(),
+                installed_product_name: None,
+                installation: None,
                 target: target.clone().into(),
                 product_name: "星空の物語".into(),
                 file_description: "".into(),

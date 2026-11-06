@@ -1,0 +1,94 @@
+use super::*;
+
+fn pe(path: &Path) {
+    let mut bytes = vec![0u8; 88];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[60..64].copy_from_slice(&64u32.to_le_bytes());
+    bytes[64..68].copy_from_slice(b"PE\0\0");
+    bytes[86..88].copy_from_slice(&2u16.to_le_bytes());
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn inspect_対応するゲームデータと実行可能な本体の組を必要とする() {
+    struct Case {
+        files: &'static [&'static str],
+        exes: &'static [&'static str],
+        expected: &'static [&'static str],
+    }
+    for case in [
+        Case {
+            files: &[],
+            exes: &["Game.exe"],
+            expected: &[],
+        },
+        Case {
+            files: &["README.txt", "large.bin"],
+            exes: &["Game.exe"],
+            expected: &[],
+        },
+        Case {
+            files: &["Game.pfs"],
+            exes: &["Game.exe", "Updater.exe"],
+            expected: &["Game.exe"],
+        },
+        Case {
+            files: &["data.xp3", "voice.xp3"],
+            exes: &["Main.exe", "SupportTools.exe"],
+            expected: &["Main.exe"],
+        },
+        Case {
+            files: &["data.xp3", "voice.xp3"],
+            exes: &["Main.exe", "Second.exe"],
+            expected: &["Main.exe", "Second.exe"],
+        },
+        Case {
+            files: &["UnityPlayer.dll", "Game_Data/globalgamemanagers"],
+            exes: &["Game.exe", "UnityCrashHandler64.exe"],
+            expected: &["Game.exe"],
+        },
+        Case {
+            files: &["UnityPlayer.dll", "Game_Data/random.bin"],
+            exes: &["Game.exe"],
+            expected: &[],
+        },
+        Case {
+            files: &["script.arc", "voice.arc", "bgm.arc"],
+            exes: &["AdvHD.exe", "setup.exe", "launcher.exe"],
+            expected: &["AdvHD.exe"],
+        },
+        Case {
+            files: &["Gameexe.dat", "Scene.pck"],
+            exes: &["SiglusEngine.exe"],
+            expected: &["SiglusEngine.exe"],
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        for file in case.files {
+            let path = dir.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "data").unwrap();
+        }
+        for name in case.exes {
+            pe(&dir.path().join(name));
+        }
+        let result = inspect(&dir.path().join(case.exes[0]));
+        let actual: Vec<_> = result
+            .map(|r| {
+                r.launch_candidates
+                    .into_iter()
+                    .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(actual, case.expected, "{:?}", case.files);
+    }
+}
+
+#[test]
+fn inspect_拡張子だけexeのファイルを本体にしない() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Fake.exe"), "not an executable").unwrap();
+    fs::write(dir.path().join("Fake.pfs"), "data").unwrap();
+    assert!(inspect(&dir.path().join("Fake.exe")).is_none());
+}

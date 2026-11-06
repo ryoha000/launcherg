@@ -143,6 +143,11 @@ impl domain::repository::RepositoriesExt for TestRepositories {
 
 #[cfg(test)]
 impl domain::repository::works::WorkRepository for TestRepositories {
+    async fn list_local_registrations(
+        &mut self,
+    ) -> anyhow::Result<Vec<domain::repository::works::LocalWorkRegistration>> {
+        self.work.lock().await.list_local_registrations().await
+    }
     async fn upsert(
         &mut self,
         new_work: &domain::works::NewWork,

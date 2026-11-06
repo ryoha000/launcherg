@@ -8,7 +8,8 @@ use domain::pubsub::{
     ScanCandidateDiscoveredPayload, ScanExploreFinishedPayload,
 };
 use domain::repository::{
-    explored_cache::ExploredCacheRepository as _, manager::RepositoryManager, RepositoriesExt,
+    explored_cache::ExploredCacheRepository as _, manager::RepositoryManager,
+    works::WorkRepository as _, RepositoriesExt,
 };
 use domain::scan::{
     CandidateKind, DuplicateResolver, FileSystem, MetadataExtractor, ResolvedWork, WorkCandidate,
@@ -95,13 +96,20 @@ where
         // フェーズ: 重複排除
         let recognized_len = resolved.len();
         let (deduped, _duplicates) = self.deduplicate_and_notify(resolved, recognized_len);
+        let (deduped, review_paths) = self.protect_existing_registrations(deduped).await?;
 
         // フェーズ: 永続化
         let _ = self.persist(&deduped).await?;
         // フェーズ: .lnk 保全
         let link_tasks = self.prepare_link_tasks(&deduped).await?;
         self.linker.ensure_links(link_tasks).await?;
-        self.update_explored_cache(explored).await?;
+        self.update_explored_cache(
+            explored
+                .into_iter()
+                .filter(|p| !review_paths.contains(p))
+                .collect(),
+        )
+        .await?;
         Ok(deduped.into_iter().map(|r| r.title).collect())
     }
 
@@ -210,14 +218,39 @@ where
                                     let path = r.candidate.path.to_string_lossy().to_string();
                                     let title = r.title.clone();
                                     let egs_id = r.egs_id;
-                                    let _ = pubsub.notify(PubSubEvent::ScanEnrichResult(
-                                        EnrichResultPayload::new(
-                                            "resolved".into(),
-                                            path,
-                                            Some(title),
-                                            Some(egs_id),
-                                        ),
-                                    ));
+                                    let mut payload = EnrichResultPayload::new(
+                                        "resolved".into(),
+                                        path,
+                                        Some(title),
+                                        Some(egs_id),
+                                    );
+                                    payload.installation_root = r
+                                        .installation_root
+                                        .as_ref()
+                                        .map(|p| p.to_string_lossy().into_owned());
+                                    let _ = pubsub.notify(PubSubEvent::ScanEnrichResult(payload));
+                                }
+                                WorkCandidateOrResolvedWork::Recognized(r) => {
+                                    let mut payload = EnrichResultPayload::new(
+                                        "recognized".into(),
+                                        r.candidate.path.to_string_lossy().into_owned(),
+                                        Some(r.title.clone()),
+                                        None,
+                                    );
+                                    payload.review_reason = Some(r.reason.clone());
+                                    payload.installation_root =
+                                        Some(r.root.to_string_lossy().into_owned());
+                                    payload.catalog_candidates = r
+                                        .catalog_candidates
+                                        .iter()
+                                        .map(|(id, title)| format!("{title} (EGS {id})"))
+                                        .collect();
+                                    payload.launch_candidates = r
+                                        .launch_candidates
+                                        .iter()
+                                        .map(|p| p.to_string_lossy().into_owned())
+                                        .collect();
+                                    let _ = pubsub.notify(PubSubEvent::ScanEnrichResult(payload));
                                 }
                             }
                             Some(v)
@@ -231,17 +264,22 @@ where
             .await;
         let explored = enriched
             .iter()
-            .map(|v| match v {
-                WorkCandidateOrResolvedWork::Candidate(c) => c.path.to_string_lossy().to_string(),
+            .filter_map(|v| match v {
+                // 確認待ちは次回も判定する。探索済みとして永久に隠さない。
+                WorkCandidateOrResolvedWork::Recognized(_) => None,
+                WorkCandidateOrResolvedWork::Candidate(c) => {
+                    Some(c.path.to_string_lossy().to_string())
+                }
                 WorkCandidateOrResolvedWork::Resolved(r) => {
-                    r.candidate.path.to_string_lossy().to_string()
+                    Some(r.candidate.path.to_string_lossy().to_string())
                 }
             })
             .collect();
         let results = enriched
             .into_iter()
             .filter_map(|v| match v {
-                WorkCandidateOrResolvedWork::Candidate(_) => None,
+                WorkCandidateOrResolvedWork::Candidate(_)
+                | WorkCandidateOrResolvedWork::Recognized(_) => None,
                 WorkCandidateOrResolvedWork::Resolved(r) => Some(r),
             })
             .collect();
@@ -308,6 +346,98 @@ where
 
         let _ = self.registrar.register(requests).await?;
         Ok(deduped.len())
+    }
+
+    /// 自動スキャンは既存の起動先・ユーザーの紐付けを置換しない。
+    /// タイトルを正解として再利用せず、実際のリンク先/保存先で衝突を検出する。
+    pub(crate) async fn protect_existing_registrations(
+        &self,
+        items: Vec<ResolvedWork>,
+    ) -> anyhow::Result<(Vec<ResolvedWork>, HashSet<String>)> {
+        if items.is_empty() {
+            return Ok((items, HashSet::new()));
+        }
+        let registrations = self
+            .manager
+            .run(|repos| Box::pin(async move { repos.work().list_local_registrations().await }))
+            .await?;
+        let extractor = self.extractor.clone();
+        let existing = tokio::task::spawn_blocking(move || {
+            registrations
+                .into_iter()
+                .map(|registration| {
+                    let path = std::path::PathBuf::from(&registration.path);
+                    let kind = if path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+                    {
+                        CandidateKind::Shortcut
+                    } else {
+                        CandidateKind::Exe
+                    };
+                    let target = extractor.launch_target(&WorkCandidate::new(path, kind));
+                    (registration, target)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        let mut accepted = Vec::new();
+        let mut review_paths = HashSet::new();
+        for item in items {
+            let source = item.observed_path.as_ref().unwrap_or(&item.candidate.path);
+            let source_key = scan_path_key(source);
+            let root_key = item
+                .installation_root
+                .as_deref()
+                .or_else(|| item.candidate.path.parent())
+                .map(scan_path_key);
+            let collision = existing.iter().find(|(r, target)| {
+                let same_path = source_key == scan_path_key(std::path::Path::new(&r.path));
+                let same_root = target
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .map(scan_path_key)
+                    .zip(root_key.as_ref())
+                    .is_some_and(|(a, b)| &a == b);
+                same_path || same_root || r.egs_id == Some(item.egs_id)
+            });
+            if let Some((registration, existing_target)) = collision {
+                if registration.egs_id == Some(item.egs_id)
+                    && existing_target
+                        .as_deref()
+                        .zip(item.launch_target.as_deref())
+                        .is_some_and(|(a, b)| scan_path_key(a) == scan_path_key(b))
+                {
+                    continue;
+                }
+                // 同一作品の既存登録も、起動先の変更は確認待ちにする。
+                let reason = if registration.egs_id == Some(item.egs_id) {
+                    "existing_launch_preserved"
+                } else {
+                    "existing_catalog_conflict"
+                };
+                let mut payload = EnrichResultPayload::new(
+                    "existing_conflict".into(),
+                    source.to_string_lossy().into_owned(),
+                    Some(item.title.clone()),
+                    Some(item.egs_id),
+                );
+                payload.review_reason = Some(reason.into());
+                payload.installation_root = item
+                    .installation_root
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned());
+                payload.catalog_candidates = vec![format!("既存登録: {}", registration.title)];
+                payload.launch_candidates =
+                    vec![item.candidate.path.to_string_lossy().into_owned()];
+                let _ = self.pubsub.notify(PubSubEvent::ScanEnrichResult(payload));
+                review_paths.insert(source.to_string_lossy().into_owned());
+                review_paths.insert(item.candidate.path.to_string_lossy().into_owned());
+            } else {
+                accepted.push(item);
+            }
+        }
+        Ok((accepted, review_paths))
     }
 
     pub(crate) async fn update_explored_cache(
@@ -392,3 +522,14 @@ where
         Ok(tasks)
     }
 }
+
+fn scan_path_key(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+#[cfg(test)]
+#[path = "work_pipeline_review_test.rs"]
+mod review_tests;

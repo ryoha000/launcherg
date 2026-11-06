@@ -18,6 +18,26 @@ use crate::sqliterepository::{
 };
 
 impl WorkRepository for RepositoryImpl<Work> {
+    async fn list_local_registrations(
+        &mut self,
+    ) -> anyhow::Result<Vec<domain::repository::works::LocalWorkRegistration>> {
+        let rows: Vec<(String, String, Option<i32>, String)> = self.executor.with_conn(|conn| {
+            Box::pin(async move {
+                Ok(sqlx::query_as("SELECT w.id, w.title, m.erogamescape_id, p.path FROM works w JOIN (SELECT work_id, original_path AS path FROM work_installs UNION SELECT work_id, lnk_path AS path FROM work_lnks) p ON p.work_id = w.id LEFT JOIN work_erogamescape_map m ON m.work_id = w.id ORDER BY w.id, p.path").fetch_all(conn).await?)
+            })
+        }).await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, title, egs_id, path)| domain::repository::works::LocalWorkRegistration {
+                    work_id: StrId::new(id),
+                    title,
+                    egs_id,
+                    path,
+                },
+            )
+            .collect())
+    }
     async fn upsert(&mut self, new_work: &NewWork) -> anyhow::Result<StrId<Work>> {
         let title = new_work.title.clone();
         let work_id = uuid::Uuid::new_v4().to_string();

@@ -8,4 +8,4 @@ mod scan_titles;
 pub use file_info::*;
 pub use matcher::*;
 pub use normalizer::*;
-pub use scan_titles::has_conflicting_title_variant;
+pub use scan_titles::{has_conflicting_title_variant, split_installation_annotations};

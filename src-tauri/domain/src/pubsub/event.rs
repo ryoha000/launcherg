@@ -74,10 +74,18 @@ pub struct ScanPhaseTimingPayload {
 #[derive(new, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnrichResultPayload {
-    pub status: String, // "candidate" | "resolved"
+    pub status: String, // "candidate" | "recognized" | "resolved" | "existing_conflict"
     pub path: String,
     pub title: Option<String>,
     pub egs_id: Option<i32>,
+    #[new(default)]
+    pub review_reason: Option<String>,
+    #[new(default)]
+    pub installation_root: Option<String>,
+    #[new(default)]
+    pub catalog_candidates: Vec<String>,
+    #[new(default)]
+    pub launch_candidates: Vec<String>,
 }
 
 #[typeshare]

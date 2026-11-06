@@ -3,6 +3,7 @@
   import ElapsedTimeLabel from '@/components/Sidebar/ElapsedTimeLabel.svelte'
   import ScanTaskItem from '@/components/Sidebar/ScanTaskItem.svelte'
   import ModalBase from '@/components/UI/ModalBase.svelte'
+  import ScanReviewList from './ScanReviewList.svelte'
 
   interface Props {
     isOpen: boolean
@@ -73,5 +74,6 @@
       />
     </div>
     <ElapsedTimeLabel value={progress.elapsedSeconds} />
+    <ScanReviewList reviews={progress.reviews} />
   </div>
 </ModalBase>

@@ -7,6 +7,9 @@ fn rw(path: &str, title: &str, egs_id: i32) -> ResolvedWork {
 
 fn rwd(path: &str, title: &str, egs_id: i32, distance: f32) -> ResolvedWork {
     ResolvedWork {
+        installation_root: None,
+        observed_path: None,
+        launch_target: None,
         candidate: WorkCandidate {
             path: std::path::PathBuf::from(path),
             kind: CandidateKind::Exe,

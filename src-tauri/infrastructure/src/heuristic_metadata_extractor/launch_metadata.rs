@@ -20,21 +20,29 @@ use windows::{
     },
 };
 
-pub(super) struct WindowsLaunchMetadataReader;
+#[derive(Default)]
+pub(super) struct WindowsLaunchMetadataReader {
+    installed: std::sync::Mutex<
+        Option<(
+            std::time::Instant,
+            Vec<super::installed_products::InstalledProduct>,
+        )>,
+    >,
+}
 
 impl LaunchMetadataReader for WindowsLaunchMetadataReader {
     fn read(&self, candidate: &WorkCandidate) -> anyhow::Result<Option<LaunchMetadata>> {
         if !candidate.path.is_file() {
             return Ok(None);
         }
-        let (target, has_arguments) = match candidate.kind {
-            CandidateKind::Exe => (candidate.path.clone(), false),
+        let (target, arguments) = match candidate.kind {
+            CandidateKind::Exe => (candidate.path.clone(), String::new()),
             CandidateKind::Shortcut => {
                 if !extension_is(&candidate.path, "lnk") {
                     return Ok(None);
                 }
                 let (target, arguments) = read_shortcut(&candidate.path)?;
-                (target, !arguments.trim().is_empty())
+                (target, arguments)
             }
             _ => return Ok(None),
         };
@@ -42,11 +50,32 @@ impl LaunchMetadataReader for WindowsLaunchMetadataReader {
             return Ok(None);
         }
         let (product_name, file_description) = version_strings(&target).unwrap_or_default();
+        let installed_product_name = self.installed.lock().ok().and_then(|mut cache| {
+            if cache
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed().as_secs() >= 30)
+            {
+                *cache = Some((std::time::Instant::now(), super::installed_products::read()));
+            }
+            cache
+                .as_ref()?
+                .1
+                .iter()
+                .find(|p| {
+                    p.executable
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&target.to_string_lossy())
+                })
+                .map(|p| p.title.clone())
+        });
         Ok(Some(LaunchMetadata {
+            installation: super::installation::inspect(&target),
             target,
             product_name,
             file_description,
-            has_arguments,
+            has_arguments: !arguments.trim().is_empty(),
+            arguments,
+            installed_product_name,
         }))
     }
 }
@@ -102,7 +131,7 @@ fn read_shortcut(path: &Path) -> anyhow::Result<(PathBuf, String)> {
     }
 }
 
-fn is_pe_executable(path: &Path) -> anyhow::Result<bool> {
+pub(super) fn is_pe_executable(path: &Path) -> anyhow::Result<bool> {
     let mut file = File::open(path)?;
     let mut dos = [0u8; 64];
     if file.read_exact(&mut dos).is_err() || &dos[..2] != b"MZ" {
@@ -118,7 +147,7 @@ fn is_pe_executable(path: &Path) -> anyhow::Result<bool> {
     Ok(flags & 0x0002 != 0 && flags & 0x2000 == 0) // executable image, not DLL
 }
 
-fn version_strings(path: &Path) -> anyhow::Result<(String, String)> {
+pub(super) fn version_strings(path: &Path) -> anyhow::Result<(String, String)> {
     // API が返すポインタは data の生存中のみ使用。長さと領域内を毎回検証する。
     unsafe {
         let path = wide(&path.to_string_lossy());

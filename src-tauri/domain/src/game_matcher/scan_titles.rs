@@ -4,10 +4,41 @@ use std::collections::HashMap;
 
 /// 記号や空白の表記差だけを吸収する。数字・追加の語は削らない。
 fn key(value: &str) -> String {
-    normalize(value)
+    normalize(&split_installation_annotations(value).0)
         .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '+' | '×' | '&' | '#' | '%'))
+        .filter(|c| c.is_alphanumeric() || matches!(c, '+' | '&' | '#' | '%'))
         .collect()
+}
+
+/// インストール状態・配布媒体だけを分離する。続編番号や未知の付記は残す。
+pub fn split_installation_annotations(value: &str) -> (String, Vec<String>) {
+    let mut title = value.trim().to_owned();
+    let mut attributes = Vec::new();
+    loop {
+        let mut changed = false;
+        for suffix in ["アペンド適用済み", "ダウンロード版", "DL版", "PC版"] {
+            if let Some(base) = title.strip_suffix(suffix) {
+                attributes.push(suffix.to_owned());
+                title = base.trim().to_owned();
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let lower = title.to_lowercase();
+    if let Some(pos) = lower.rfind(" ver") {
+        let version = &lower[pos + 4..];
+        if version.chars().any(|c| c.is_ascii_digit())
+            && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+        {
+            attributes.push(title[pos + 1..].to_owned());
+            title.truncate(pos);
+        }
+    }
+    (title.trim().to_owned(), attributes)
 }
 
 /// カタログ未収録の続編・追加版らしい表記を、他の根拠で上書きしない。
@@ -46,15 +77,56 @@ impl ScanTitleIndex {
                 .entry(full.clone())
                 .or_default()
                 .push((game.clone(), 1.0));
+            // カタログに明記された英語別名だけを採用。翻訳・略称は生成しない。
+            if let Some((_, alias)) = game.gamename.split_once(['(', '（']) {
+                if let Some(alias) = alias.strip_suffix([')', '）']) {
+                    if alias.chars().any(|c| c.is_ascii_alphabetic())
+                        && alias.chars().all(|c| c.is_ascii())
+                        && ![
+                            "steam", "dmm", "dlsite", "windows", "pc", "android", "ios", "mac",
+                            "switch", "ps4", "ps5", "vita", "dvd", "cd",
+                        ]
+                        .contains(&alias.trim().to_lowercase().as_str())
+                        && !["edition", "ver", "version", "patch"]
+                            .iter()
+                            .any(|word| alias.to_lowercase().contains(word))
+                    {
+                        index
+                            .entry(key(alias))
+                            .or_default()
+                            .push((game.clone(), 1.0));
+                    }
+                }
+            }
+            // 区切りの弱い副題は候補提示だけに使い、正式名とは数えない。
+            if let Some((main, _)) = game.gamename.split_once([' ', '　']) {
+                let main = key(main);
+                if main != full && main.chars().count() >= 8 {
+                    index.entry(main).or_default().push((game.clone(), 0.9));
+                }
+            }
             // 明示的な副題だけを省略可能とする。同じ主題の別作品も全件保持。
-            if let Some((main, _)) = game
+            if let Some((main, subtitle)) = game
                 .gamename
                 .split_once(['～', '〜', '―', '—', '/'])
                 .or_else(|| game.gamename.split_once(" -"))
             {
                 let main = key(main);
                 if main != full && main.chars().count() >= 4 {
-                    index.entry(main).or_default().push((game.clone(), 0.95));
+                    let edition = [
+                        "edition",
+                        "完全版",
+                        "普及版",
+                        "リマスター",
+                        "remaster",
+                        "リメイク",
+                    ]
+                    .iter()
+                    .any(|word| subtitle.to_lowercase().contains(word));
+                    index
+                        .entry(main)
+                        .or_default()
+                        .push((game.clone(), if edition { 0.99 } else { 0.95 }));
                 }
             }
         }
@@ -62,6 +134,13 @@ impl ScanTitleIndex {
     }
 
     pub(super) fn find(&self, query: &str) -> Vec<(AllGameCacheOne, f32)> {
-        self.0.get(&key(query)).cloned().unwrap_or_default()
+        let mut matches = self.0.get(&key(query)).cloned().unwrap_or_default();
+        matches.sort_by(|a, b| a.0.id.cmp(&b.0.id).then_with(|| b.1.total_cmp(&a.1)));
+        matches.dedup_by_key(|(game, _)| game.id);
+        matches
     }
 }
+
+#[cfg(test)]
+#[path = "scan_titles_test.rs"]
+mod tests;

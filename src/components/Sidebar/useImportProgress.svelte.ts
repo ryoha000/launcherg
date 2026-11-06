@@ -5,11 +5,14 @@ import type {
   ScanCandidateDiscoveredPayload,
   ScanExploreFinishedPayload,
 } from '../../lib/event/types'
+import type { ScanReview } from './scanReviews'
 import { useEvent } from '../../lib/event'
+import { readScanReviews, saveScanReviews } from './scanReviews'
 
 export type ScanTaskStatus = 'idle' | 'running' | 'done'
 
 export interface ScanProgressState {
+  reviews: ScanReview[]
   startedAt: number | null
   elapsedSeconds: number
   explore: {
@@ -33,6 +36,7 @@ export interface ScanProgressState {
 
 function createInitialState(): ScanProgressState {
   return {
+    reviews: readScanReviews(),
     startedAt: null,
     elapsedSeconds: 0,
     explore: {
@@ -61,6 +65,7 @@ export function useImportProgress() {
   let timerId: ReturnType<typeof setInterval> | null = null
 
   const event = useEvent()
+  const resolvedRoots = new Set<string>()
 
   const syncElapsed = () => {
     if (progress.startedAt === null) {
@@ -93,6 +98,7 @@ export function useImportProgress() {
   }
 
   const beginScan = () => {
+    resolvedRoots.clear()
     resetProgress()
     progress.startedAt = Date.now()
     progress.explore.status = 'running'
@@ -146,10 +152,31 @@ export function useImportProgress() {
     })
 
     await event.startListen('scanEnrichResult', (payload) => {
-      progress.judge.judgedCount += 1
-      if (payload.status === 'resolved') {
-        progress.judge.recognizedCount += 1
+      const key = (payload.installationRoot ?? payload.path).replaceAll('/', '\\').toLowerCase()
+      if (payload.status !== 'existing_conflict')
+        progress.judge.judgedCount += 1
+      switch (payload.status) {
+        case 'resolved':
+          progress.judge.recognizedCount += 1
+          resolvedRoots.add(key)
+          progress.reviews = progress.reviews.filter(r => r.key !== key)
+          break
+        case 'recognized':
+        case 'existing_conflict':
+          if (payload.status === 'recognized' && resolvedRoots.has(key))
+            break
+          progress.reviews = progress.reviews.filter(r => r.key !== key)
+          progress.reviews.push({
+            key,
+            title: payload.title ?? payload.path,
+            reason: payload.reviewReason ?? 'no_full_title_evidence',
+            launches: payload.launchCandidates ?? [],
+            catalogs: payload.catalogCandidates ?? [],
+          })
+          break
+        default: break
       }
+      saveScanReviews(progress.reviews)
       completeJudgeIfReady()
     })
 

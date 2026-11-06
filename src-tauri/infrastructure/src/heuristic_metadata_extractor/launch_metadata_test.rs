@@ -62,7 +62,7 @@ fn read_実際のリンクから安全な実行先だけを取得する() {
         }
         // 同一スレッドで繰り返し読み、COM の初期化・解放の釣り合いも検証。
         for _ in 0..2 {
-            let result = WindowsLaunchMetadataReader
+            let result = WindowsLaunchMetadataReader::default()
                 .read(&WorkCandidate::new(path.clone(), CandidateKind::Shortcut));
             let actual = result.ok().flatten();
             assert_eq!(actual.is_some(), case.expected, "{}", case.name);
@@ -90,8 +90,8 @@ fn read_urlや不正リンクは採用しない() {
     for filename in ["game.url", "game.lnk", "game.exe"] {
         let path = dir.path().join(filename);
         std::fs::write(&path, "[InternetShortcut]\nURL=https://example.com").unwrap();
-        let result =
-            WindowsLaunchMetadataReader.read(&WorkCandidate::new(path, CandidateKind::Shortcut));
+        let result = WindowsLaunchMetadataReader::default()
+            .read(&WorkCandidate::new(path, CandidateKind::Shortcut));
         assert!(result.ok().flatten().is_none());
     }
 }

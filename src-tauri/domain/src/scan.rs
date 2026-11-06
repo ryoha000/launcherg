@@ -22,6 +22,12 @@ pub struct ResolvedWork {
     pub title: String,
     pub egs_id: i32,
     pub distance: f32,
+    #[new(default)]
+    pub installation_root: Option<PathBuf>,
+    #[new(default)]
+    pub observed_path: Option<PathBuf>,
+    #[new(default)]
+    pub launch_target: Option<PathBuf>,
 }
 
 #[derive(new, Clone, Debug, PartialEq)]
@@ -67,6 +73,8 @@ pub trait FileSystem {
 #[mockall::automock]
 pub trait MetadataExtractor {
     fn enrich(&self, c: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork>;
+    /// 既存登録との保存先比較に使う。タイトルの推測には使わない。
+    fn launch_target(&self, c: &WorkCandidate) -> Option<PathBuf>;
 }
 
 /// 実行せずに取得できる、起動先と実行ファイルの情報。
@@ -76,6 +84,28 @@ pub struct LaunchMetadata {
     pub product_name: String,
     pub file_description: String,
     pub has_arguments: bool,
+    pub arguments: String,
+    pub installed_product_name: Option<String>,
+    pub installation: Option<GameInstallation>,
+}
+
+/// 実行ファイルと対応するデータ構成から確認したゲーム一式。
+#[derive(Clone, Debug)]
+pub struct GameInstallation {
+    pub root: PathBuf,
+    pub evidence: String,
+    pub launch_candidates: Vec<PathBuf>,
+}
+
+/// 本体は確認済みだが、カタログまたは起動先の確認が必要な結果。
+#[derive(Clone, Debug)]
+pub struct RecognizedWork {
+    pub candidate: WorkCandidate,
+    pub title: String,
+    pub root: PathBuf,
+    pub catalog_candidates: Vec<(i32, String)>,
+    pub launch_candidates: Vec<PathBuf>,
+    pub reason: String,
 }
 
 #[mockall::automock]
@@ -86,6 +116,7 @@ pub trait LaunchMetadataReader: Send + Sync {
 
 pub enum WorkCandidateOrResolvedWork {
     Candidate(WorkCandidate),
+    Recognized(RecognizedWork),
     Resolved(ResolvedWork),
 }
 

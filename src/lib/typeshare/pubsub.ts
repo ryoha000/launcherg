@@ -36,6 +36,10 @@ export interface EnrichResultPayload {
 	path: string;
 	title?: string;
 	egsId?: number;
+	reviewReason?: string;
+	installationRoot?: string;
+	catalogCandidates: string[];
+	launchCandidates: string[];
 }
 
 export interface ExtensionConnectionPayload {

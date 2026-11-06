@@ -103,6 +103,11 @@ impl crate::repository::RepositoriesExt for TestRepositories {
 }
 
 impl crate::repository::works::WorkRepository for TestRepositories {
+    async fn list_local_registrations(
+        &mut self,
+    ) -> anyhow::Result<Vec<crate::repository::works::LocalWorkRegistration>> {
+        self.work.lock().await.list_local_registrations().await
+    }
     async fn upsert(
         &mut self,
         new_work: &crate::works::NewWork,

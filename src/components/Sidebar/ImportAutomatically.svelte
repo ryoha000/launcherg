@@ -10,6 +10,7 @@
   import Checkbox from '@/components/UI/Checkbox.svelte'
   import InputPath from '@/components/UI/InputPath.svelte'
   import Modal from '@/components/UI/Modal.svelte'
+  import ScanReviewList from './ScanReviewList.svelte'
 
   interface Props {
     isOpen: boolean
@@ -58,7 +59,7 @@
     beginScan()
     try {
       const success = await executeImport(getPaths().map(v => v.path))
-      if (success) {
+      if (success && progress().reviews.length === 0) {
         closeDialog()
       }
     }
@@ -88,6 +89,7 @@
     onconfirm={handleConfirm}
   >
     <div class='space-y-8'>
+      <ScanReviewList reviews={progress().reviews} />
       <div class='space-y-4'>
         <div class='text-(h4 text-primary) font-medium'>
           ゲームを探すフォルダ

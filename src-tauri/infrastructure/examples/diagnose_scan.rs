@@ -16,17 +16,29 @@ use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 async fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let database = args.next().ok_or_else(|| {
-        anyhow::anyhow!("usage: diagnose_scan <database> [--registered] <scan root>...")
+        anyhow::anyhow!(
+            "usage: diagnose_scan <database> [--registered] [--paths-json <file>] <scan root>..."
+        )
     })?;
-    let args: Vec<_> = args.collect();
-    let registered = args.iter().any(|arg| arg == "--registered");
-    let roots: Vec<PathBuf> = args
-        .into_iter()
-        .filter(|arg| arg != "--registered")
-        .map(PathBuf::from)
-        .collect();
+    let mut registered = false;
+    let mut roots = Vec::new();
+    let mut explicit_paths: Vec<PathBuf> = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--registered" {
+            registered = true;
+        } else if arg == "--paths-json" {
+            let file = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("--paths-json requires a JSON file"))?;
+            explicit_paths.extend(serde_json::from_slice::<Vec<PathBuf>>(&std::fs::read(
+                file,
+            )?)?);
+        } else {
+            roots.push(PathBuf::from(arg));
+        }
+    }
     anyhow::ensure!(
-        registered || !roots.is_empty(),
+        registered || !roots.is_empty() || !explicit_paths.is_empty(),
         "a scan root or --registered is required"
     );
     let options = SqliteConnectOptions::new()
@@ -45,6 +57,17 @@ async fn main() -> anyhow::Result<()> {
     );
     let extractor = Arc::new(HeuristicMetadataExtractor::new(Arc::new(matcher)));
     let mut inputs = Vec::new();
+    for path in explicit_paths {
+        let kind = if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+        {
+            CandidateKind::Shortcut
+        } else {
+            CandidateKind::Exe
+        };
+        inputs.push((WorkCandidate::new(path, kind), None));
+    }
     if registered {
         let rows: Vec<(String, String, Option<i32>, String)> = sqlx::query_as(
             "SELECT w.id, w.title, m.erogamescape_id, p.path
@@ -98,13 +121,19 @@ fn diagnose(
     candidate: WorkCandidate,
 ) -> anyhow::Result<serde_json::Value> {
     let exists = candidate.path.exists();
+    let input_path = candidate.path.clone();
     let (recognition, diagnostic) = extractor.diagnose(candidate);
     let mut result = match recognition {
         WorkCandidateOrResolvedWork::Candidate(candidate) => serde_json::json!({
-            "path": candidate.path, "matched": false,
+            "path": candidate.path, "matched": false, "recognized": false,
+        }),
+        WorkCandidateOrResolvedWork::Recognized(work) => serde_json::json!({
+            "path": input_path, "matched": false, "recognized": true,
+            "title": work.title, "catalogCandidates": work.catalog_candidates,
+            "launchCandidates": work.launch_candidates, "installationRoot": work.root,
         }),
         WorkCandidateOrResolvedWork::Resolved(work) => serde_json::json!({
-            "path": work.candidate.path, "matched": true,
+            "path": input_path, "launchPath": work.candidate.path, "matched": true, "recognized": true,
             "egsId": work.egs_id, "title": work.title, "score": work.distance,
         }),
     };
