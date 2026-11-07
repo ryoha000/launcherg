@@ -42,14 +42,18 @@ fn resolve_同じ保存先の発見経路をまとめて完全一致を優先す
 }
 
 #[test]
-fn resolve_同じ保存先で同程度の候補が競合しても本体を残す() {
+fn resolve_同じ保存先で同程度の候補が競合しても最上位を紐付ける() {
     let result = HeuristicDuplicateResolver.resolve(vec![
         item("C:/games/A", "a.exe", Some(1), 1.0),
         item("C:/games/A", "b.exe", Some(2), 1.0),
     ]);
     assert_eq!(result.len(), 1);
-    assert_eq!(result[0].egs_id, None);
-    assert_eq!(result[0].title, "A");
+    assert_eq!(result[0].egs_id, Some(1));
+    assert_eq!(result[0].title, "作品Some(1)");
+    assert_eq!(
+        result[0].review_reason.as_deref(),
+        Some("provisional_catalog")
+    );
     assert_eq!(result[0].catalog_candidates.len(), 2);
     assert!(result[0].launch_target.is_some());
 }

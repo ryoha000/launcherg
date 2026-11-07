@@ -119,14 +119,19 @@ async fn register_local_カタログなしで保存し再取り込みと別本�
                 .await
                 .unwrap();
         assert_eq!(before, after);
-        let maps: Vec<(String, i32)> =
-            sqlx::query_as("SELECT work_id, erogamescape_id FROM work_erogamescape_map")
-                .fetch_all(&db.pool)
-                .await
-                .unwrap();
+        let maps: Vec<(String, i32)> = sqlx::query_as(
+            "SELECT work_id, erogamescape_id FROM work_erogamescape_map WHERE work_id = ?",
+        )
+        .bind(&id.value)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
         assert_eq!(maps, vec![(id.value.clone(), 1)]);
         assert_ne!(other[0].work_id, id);
-        assert!(other[0].resolved_keys.is_empty());
+        assert_eq!(
+            other[0].resolved_keys,
+            vec![UniqueWorkKey::ErogamescapeId(1)]
+        );
         let (links,): (i64,) = sqlx::query_as("SELECT count(*) FROM work_lnks WHERE work_id = ?")
             .bind(&id.value)
             .fetch_one(&db.pool)
@@ -175,10 +180,17 @@ async fn update_catalog_作品idと起動先を保持し他作品のカタログ
             .await
             .unwrap();
 
-    assert!(service
-        .update_catalog(id.clone(), 10, "奪わない".into(), String::new())
+    service
+        .update_catalog(id.clone(), 10, "同じ作品情報".into(), String::new())
         .await
-        .is_err());
+        .unwrap();
+    assert_eq!(
+        repo.find_work_ids_by_erogamescape_ids(&[10])
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
     service
         .update_catalog(id.clone(), 11, "正しい作品".into(), String::new())
         .await
@@ -214,4 +226,54 @@ async fn update_catalog_作品idと起動先を保持し他作品のカタログ
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn register_同じ作品情報を使う複数本体があってもストア同期は別登録で冪等に保存する() {
+    for key in [
+        UniqueWorkKey::Dmm {
+            store_id: "store-game".into(),
+            category: "pcgame".into(),
+            subcategory: "game".into(),
+        },
+        UniqueWorkKey::Dlsite {
+            store_id: "RJ000001".into(),
+            category: "maniax".into(),
+        },
+    ] {
+        // Arrange: 同じ作品情報に仮紐付けした2本のローカルゲーム。
+        let db = TestDatabase::new().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let service = WorkRegistrationServiceImpl::new(
+            Arc::new(SqliteRepositoryManager::new(Arc::new(db.pool.clone()))),
+            Arc::new(TestPaths(dir.path().display().to_string())),
+            Arc::new(Windows::new()),
+        );
+        let local = service
+            .register_local(vec![
+                request(r"C:\games\one", "本体1", Some(1), None),
+                request(r"C:\games\two", "本体2", Some(1), None),
+            ])
+            .await
+            .unwrap();
+        let store = WorkRegistrationRequest {
+            keys: vec![key, UniqueWorkKey::ErogamescapeId(1)],
+            insert: request("unused", "ストア作品", Some(1), None).insert,
+        };
+
+        // Act: 同じストア作品を2回同期。
+        let first = service.register(vec![store.clone()]).await.unwrap();
+        let second = service.register(vec![store]).await.unwrap();
+
+        // Assert: 既存の本体を上書きせず、再同期でも作品は増えない。
+        assert!(first[0].is_new_work);
+        assert!(!second[0].is_new_work);
+        assert_eq!(first[0].work_id, second[0].work_id);
+        assert!(local.iter().all(|work| work.work_id != first[0].work_id));
+        let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM works ORDER BY title")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(titles, vec!["ストア作品", "本体1", "本体2"]);
+    }
 }

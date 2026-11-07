@@ -36,6 +36,7 @@ export function saveScanReviews(reviews: ScanReview[]): void {
 
 export function scanReviewReason(reason: string): string {
   switch (reason) {
+    case 'provisional_catalog': return '最も近い候補に作品情報を紐付けました。違う場合は編集から変更できます。'
     case 'ambiguous_title': return 'ゲーム本体を確認。カタログの作品・版が複数あります。'
     case 'ambiguous_launch_target': return 'ゲーム本体を確認。起動ファイルが複数あります。'
     case 'conflicting_evidence': return 'ゲーム本体を確認。作品名の情報が食い違っています。'
@@ -44,7 +45,6 @@ export function scanReviewReason(reason: string): string {
     case 'unavailable_launch_target': return 'ゲームデータを確認しましたが、起動ファイルを読み取れませんでした。'
     case 'existing_catalog_conflict': return '同じ保存先に別名の登録があります。既存登録を保持しました。'
     case 'existing_launch_preserved': return '別の起動先を検出しました。既存の起動先を保持しました。'
-    case 'catalog_already_used': return '候補のカタログが別の登録に使われています。このゲームは統合せず、カタログ未設定で追加しました。'
-    default: return 'ゲーム本体を確認。正式なカタログ名を特定できていません。'
+    default: return 'ゲーム本体を確認。対応する作品情報の候補が見つかりませんでした。'
   }
 }

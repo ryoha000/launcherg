@@ -6,6 +6,94 @@ use domain::{
 };
 
 #[test]
+fn diagnose_同名や根拠の不一致でも最上位を選び起動先が未定でも紐付ける() {
+    for (link, folder, product, names, expected, multiple) in [
+        (
+            "同名の作品",
+            "同名の作品",
+            "",
+            [(2, "同名の作品"), (1, "同名の作品")],
+            1,
+            false,
+        ),
+        (
+            "古い作品名",
+            "新しい作品名",
+            "新しい作品名",
+            [(1, "古い作品名"), (2, "新しい作品名")],
+            2,
+            false,
+        ),
+        (
+            "同名の作品",
+            "同名の作品",
+            "",
+            [(2, "同名の作品"), (1, "同名の作品")],
+            1,
+            true,
+        ),
+    ] {
+        for reverse in [false, true] {
+            let root = std::path::PathBuf::from(r"C:\games").join(folder);
+            let target = root.join("Main.exe");
+            let metadata = LaunchMetadata {
+                target: target.clone(),
+                product_name: product.into(),
+                file_description: String::new(),
+                has_arguments: false,
+                arguments: String::new(),
+                installed_product_name: None,
+                installation: Some(GameInstallation {
+                    root,
+                    evidence: "fixture".into(),
+                    launch_candidates: if multiple {
+                        vec![target.clone(), target.with_file_name("Other.exe")]
+                    } else {
+                        vec![target]
+                    },
+                }),
+            };
+            let mut reader = MockLaunchMetadataReader::new();
+            reader
+                .expect_read()
+                .returning(move |_| Ok(Some(metadata.clone())));
+            let mut catalog: Vec<_> = names
+                .iter()
+                .map(|(id, name)| AllGameCacheOne::new(*id, (*name).into()))
+                .collect();
+            if reverse {
+                catalog.reverse();
+            }
+            let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+                Arc::new(Matcher::with_default_config(catalog)),
+                Arc::new(reader),
+            );
+            let candidate = if multiple {
+                WorkCandidate::new(
+                    std::path::PathBuf::from(r"C:\games")
+                        .join(folder)
+                        .join("Main.exe"),
+                    CandidateKind::Exe,
+                )
+            } else {
+                WorkCandidate::new(
+                    std::path::PathBuf::from(r"C:\links").join(format!("{link}.lnk")),
+                    CandidateKind::Shortcut,
+                )
+            };
+            let (result, _) = extractor.diagnose(candidate);
+            let work = match result {
+                WorkCandidateOrResolvedWork::Resolved(work) => work,
+                WorkCandidateOrResolvedWork::Recognized(work) => work.into_importable(),
+                _ => panic!("本体を認識できていません"),
+            };
+            assert_eq!(work.egs_id, Some(expected));
+            assert_eq!(work.candidate.kind == CandidateKind::Folder, multiple);
+        }
+    }
+}
+
+#[test]
 fn diagnose_汎用名と媒体注記で別作品を登録せずインストール記録を照合する() {
     for (link, exe, product, installed, data, expected) in [
         ("unknown", "Start.exe", "", None, true, None),

@@ -139,7 +139,9 @@ pub struct RecognizedWork {
     pub candidate: WorkCandidate,
     pub title: String,
     pub root: PathBuf,
+    /// 一致度・根拠で順位付け済み。先頭を暫定的な紐付け先として採用する。
     pub catalog_candidates: Vec<(i32, String)>,
+    pub catalog_score: f32,
     pub launch_candidates: Vec<PathBuf>,
     pub launch_candidate: Option<WorkCandidate>,
     pub reason: String,
@@ -153,15 +155,30 @@ impl RecognizedWork {
         let launch_target = (candidate.kind != CandidateKind::Folder)
             .then(|| self.launch_candidates.first().cloned())
             .flatten();
+        let selected = self.catalog_candidates.first();
+        let review_reason = if selected.is_some()
+            && matches!(
+                self.reason.as_str(),
+                "ambiguous_title"
+                    | "conflicting_evidence"
+                    | "conflicting_title_variant"
+                    | "no_full_title_evidence"
+            ) {
+            "provisional_catalog".to_owned()
+        } else {
+            self.reason
+        };
         ResolvedWork {
             candidate,
-            title: self.title,
-            egs_id: None,
-            distance: 0.0,
+            title: selected
+                .map(|(_, title)| title.clone())
+                .unwrap_or(self.title),
+            egs_id: selected.map(|(id, _)| *id),
+            distance: self.catalog_score,
             installation_root: Some(self.root),
             observed_path: Some(self.candidate.path),
             launch_target,
-            review_reason: Some(self.reason),
+            review_reason: Some(review_reason),
             catalog_candidates: self.catalog_candidates,
             launch_candidates: self.launch_candidates,
         }

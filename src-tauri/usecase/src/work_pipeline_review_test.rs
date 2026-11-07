@@ -128,6 +128,7 @@ async fn enrich_本体認識済みの確認待ちを通知して探索済みキ�
             candidate,
             title: "同名のゲーム".into(),
             root: r"C:\game\Same".into(),
+            catalog_score: 1.0,
             catalog_candidates: vec![(1, "同名のゲーム".into()), (2, "同名のゲーム".into())],
             launch_candidates: vec![r"C:\game\Same\Main.exe".into()],
             launch_candidate: Some(WorkCandidate::new(
@@ -155,7 +156,11 @@ async fn enrich_本体認識済みの確認待ちを通知して探索済みキ�
         )]))
         .await;
     assert_eq!(resolved.len(), 1);
-    assert_eq!(resolved[0].egs_id, None);
+    assert_eq!(resolved[0].egs_id, Some(1));
+    assert_eq!(
+        resolved[0].review_reason.as_deref(),
+        Some("provisional_catalog")
+    );
     assert_eq!(resolved[0].candidate.kind, CandidateKind::Exe);
     assert!(explored.is_empty());
     assert_eq!(count, 1);

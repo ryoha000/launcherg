@@ -27,6 +27,7 @@ impl DuplicateResolver for HeuristicDuplicateResolver {
                                 .cmp(&(a.candidate.kind == CandidateKind::Shortcut))
                         })
                         .then_with(|| a.candidate.path.cmp(&b.candidate.path))
+                        .then_with(|| a.egs_id.cmp(&b.egs_id))
                 });
                 let top_ids: BTreeSet<_> = group
                     .iter()
@@ -40,13 +41,8 @@ impl DuplicateResolver for HeuristicDuplicateResolver {
                     .collect();
                 let mut best = group.remove(0);
                 if top_ids.len() > 1 {
-                    best.egs_id = None;
-                    best.review_reason = Some("conflicting_evidence".into());
+                    best.review_reason = Some("provisional_catalog".into());
                     best.catalog_candidates = catalogs.into_iter().collect();
-                    if let Some(name) = best.installation_root.as_ref().and_then(|p| p.file_name())
-                    {
-                        best.title = name.to_string_lossy().into_owned();
-                    }
                 }
                 best
             })

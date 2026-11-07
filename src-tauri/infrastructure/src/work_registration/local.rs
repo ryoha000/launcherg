@@ -22,14 +22,6 @@ where
                         egs_id > 0 && !title.trim().is_empty(),
                         "作品名とカタログIDが必要です"
                     );
-                    let owners = repos
-                        .work()
-                        .find_work_ids_by_erogamescape_ids(&[egs_id])
-                        .await?;
-                    anyhow::ensure!(
-                        owners.iter().all(|(_, id)| id == &work_id),
-                        "そのカタログは別の登録で使われています。既存のゲームは統合していません。"
-                    );
                     anyhow::ensure!(
                         repos
                             .work()
@@ -103,21 +95,14 @@ where
                         let mut resolved_keys = Vec::new();
                         let mut catalog = HashMap::new();
                         if let Some(id) = req.egs_id {
-                            // 別の保存先の作品に使われている推測IDでは、統合も紐付けの移動もしない。
-                            if repos
+                            // 紐付け先が同じでも、保存先ごとの登録IDは独立して保持する。
+                            repos
                                 .work()
-                                .find_work_ids_by_erogamescape_ids(&[id])
-                                .await?
-                                .is_empty()
-                            {
-                                repos
-                                    .work()
-                                    .upsert_erogamescape_map(work_id.clone(), id)
-                                    .await?;
-                                resolved_keys.push(UniqueWorkKey::ErogamescapeId(id));
-                                for game in repos.all_game_cache().get_by_ids(vec![id]).await? {
-                                    catalog.insert(game.id, game);
-                                }
+                                .upsert_erogamescape_map(work_id.clone(), id)
+                                .await?;
+                            resolved_keys.push(UniqueWorkKey::ErogamescapeId(id));
+                            for game in repos.all_game_cache().get_by_ids(vec![id]).await? {
+                                catalog.insert(game.id, game);
                             }
                         }
                         let mut original_path = source.clone();

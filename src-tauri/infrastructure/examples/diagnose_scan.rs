@@ -127,12 +127,15 @@ fn diagnose(
         WorkCandidateOrResolvedWork::Candidate(candidate) => serde_json::json!({
             "path": candidate.path, "matched": false, "recognized": false,
         }),
-        WorkCandidateOrResolvedWork::Recognized(work) => serde_json::json!({
-            "path": input_path, "matched": false, "recognized": true,
-            "title": work.title, "catalogCandidates": work.catalog_candidates,
-            "launchCandidates": work.launch_candidates, "installationRoot": work.root,
-            "launchPath": work.launch_candidate.as_ref().map(|c| &c.path), "importable": true,
-        }),
+        WorkCandidateOrResolvedWork::Recognized(work) => {
+            let imported = work.clone().into_importable();
+            serde_json::json!({
+                "path": input_path, "matched": false, "recognized": true,
+                "title": imported.title, "egsId": imported.egs_id, "provisional": imported.egs_id.is_some(), "catalogCandidates": work.catalog_candidates,
+                "launchCandidates": work.launch_candidates, "installationRoot": work.root,
+                "launchPath": work.launch_candidate.as_ref().map(|c| &c.path), "importable": true,
+            })
+        }
         WorkCandidateOrResolvedWork::Resolved(work) => serde_json::json!({
             "path": input_path, "launchPath": work.candidate.path, "matched": true, "recognized": true,
             "egsId": work.egs_id, "title": work.title, "score": work.distance,

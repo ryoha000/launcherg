@@ -46,7 +46,7 @@ impl ErogamescapeRepository for RepositoryImpl<domain::erogamescape::Erogamescap
             .with_conn(|conn| {
                 Box::pin(async move {
                     let rows: Vec<(i64,)> = sqlx::query_as(
-                        r#"SELECT wem.erogamescape_id
+                        r#"SELECT DISTINCT wem.erogamescape_id
                             FROM work_erogamescape_map wem
                             LEFT JOIN erogamescape_information ei ON ei.id = wem.erogamescape_id
                             WHERE ei.id IS NULL"#,

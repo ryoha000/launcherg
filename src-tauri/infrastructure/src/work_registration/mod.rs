@@ -139,9 +139,14 @@ where
                                 .work()
                                 .find_work_ids_by_erogamescape_ids(&egs_ids)
                                 .await?;
-                            for (egs, wid) in pairs.into_iter() {
-                                egs_to_work.insert(egs, wid);
+                            let mut ambiguous = std::collections::HashSet::new();
+                            for (egs, wid) in pairs {
+                                if egs_to_work.insert(egs, wid).is_some() {
+                                    ambiguous.insert(egs);
+                                }
                             }
+                            // 複数の本体が同じ作品情報に紐付いている場合、IDだけで統合先を決めない。
+                            egs_to_work.retain(|egs, _| !ambiguous.contains(egs));
                         }
 
                         // DMM → Work ID（subcategory を含む）

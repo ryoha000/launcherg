@@ -18,7 +18,7 @@
 {#if reviews.length > 0}
   <div class='space-y-3'>
     <h3 class='font-medium'>ゲームの確認事項（{reviews.length}件）</h3>
-    <p class='text-sm text-text-secondary'>カタログが未確定でも、本体を確認したゲームはライブラリに追加します。既存の登録は保持します。</p>
+    <p class='text-sm text-text-secondary'>作品情報は最も近い候補に紐付けて追加します。違う場合はライブラリの編集から変更できます。</p>
     <div class='max-h-80 overflow-auto space-y-3'>
       {#each reviews as review (review.key)}
         <div class='border border-border-primary rounded p-3 space-y-1'>

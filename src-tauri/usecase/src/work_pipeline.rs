@@ -386,10 +386,7 @@ where
             payload.work_id = Some(result.work_id.value.clone());
             payload.installation_root = Some(item.local_key());
             payload.review_reason = if result.is_new_work {
-                item.review_reason.clone().or_else(|| {
-                    (assigned.is_none() && item.egs_id.is_some())
-                        .then(|| "catalog_already_used".into())
-                })
+                item.review_reason.clone()
             } else {
                 None
             };

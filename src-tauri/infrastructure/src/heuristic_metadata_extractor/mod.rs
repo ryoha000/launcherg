@@ -347,7 +347,26 @@ impl HeuristicMetadataExtractor {
         if catalog.is_empty() {
             catalog = games.values().cloned().collect();
         }
-        catalog.sort_by_key(|g| g.id);
+        // 一致度が同じなら独立した情報源の多さを優先する。
+        // 製品情報・正規リンク名を内部EXE名より重くし、同点でも安定して1件を選ぶ。
+        let rank = |id| {
+            let bits = found
+                .iter()
+                .filter(|(_, matches)| {
+                    matches
+                        .iter()
+                        .any(|(game, score)| game.id == id && *score >= threshold)
+                })
+                .fold(0u8, |bits, (source, _)| bits | source);
+            (
+                bits.count_ones(),
+                bits & 16 != 0,
+                bits & 4 != 0,
+                bits & 2 != 0,
+                bits & 8 != 0,
+            )
+        };
+        catalog.sort_by(|a, b| rank(b.id).cmp(&rank(a.id)).then_with(|| a.id.cmp(&b.id)));
         let local_title = || {
             if !helper
                 && !shortcut.is_empty()
@@ -457,6 +476,7 @@ impl HeuristicMetadataExtractor {
                     },
                     root: install.root,
                     catalog_candidates: catalog.into_iter().map(|g| (g.id, g.gamename)).collect(),
+                    catalog_score: max_score,
                     launch_candidates: install.launch_candidates,
                     launch_candidate: launch_verified.then_some(launch_candidate),
                     reason: diagnostic.reason.to_owned(),
