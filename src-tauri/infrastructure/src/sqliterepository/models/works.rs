@@ -105,13 +105,13 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
                     r.parent_dmm_category.clone(),
                     r.parent_dmm_subcategory.clone(),
                 ) {
-                    (Some(store_id), Some(category), Some(subcategory)) => Some(
-                        domain::works::DmmPackKey {
+                    (Some(store_id), Some(category), Some(subcategory)) => {
+                        Some(domain::works::DmmPackKey {
                             store_id,
                             category,
                             subcategory,
-                        },
-                    ),
+                        })
+                    }
                     _ => None,
                 },
             });

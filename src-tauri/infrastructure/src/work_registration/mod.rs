@@ -403,10 +403,7 @@ where
                                     }
                                 }
                             } else {
-                                log::warn!(
-                                    "Failed to get metadata for path: {}",
-                                    src_path
-                                );
+                                log::warn!("Failed to get metadata for path: {}", src_path);
                             }
                         }
 

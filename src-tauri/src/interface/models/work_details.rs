@@ -2,8 +2,8 @@ use std::path::Path;
 
 use domain::service::save_path_resolver::{DirsSavePathResolver, SavePathResolver};
 
-use crate::interface::models::parent_dmm_pack::DmmPackKeysVm;
 use crate::domain::works::WorkDetails;
+use crate::interface::models::parent_dmm_pack::DmmPackKeysVm;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,9 +124,7 @@ impl WorkDetailsVm {
                     is_nukige: i.is_nukige,
                 }
             }),
-            icon: icon_path.map(|p| IconVm {
-                path: p,
-            }),
+            icon: icon_path.map(|p| IconVm { path: p }),
             thumbnail: thumbnail_path.map(|p| ThumbnailVm {
                 path: p,
                 width: w.thumbnail_size.as_ref().map(|s| s.width),

@@ -13,8 +13,8 @@ use domain::service::work_registration::{
     ImageApply, ImageSource, ImageStrategy, RegisterWorkPath, UniqueWorkKey, WorkInsert,
     WorkRegistrationRequest, WorkRegistrationService,
 };
-use domain::works::NewWork;
 use domain::windows::{process::MockProcessWindows, shell_link::MockShellLink, WindowsExt};
+use domain::works::NewWork;
 
 use super::WorkRegistrationServiceImpl;
 
@@ -359,7 +359,10 @@ async fn register_親パック関連付けの再登録でもエラーになら�
 
     let second_results = service.register(requests).await.unwrap();
     assert_eq!(second_results.len(), 1);
-    assert_eq!(second_results[0].work_id.value, first_results[0].work_id.value);
+    assert_eq!(
+        second_results[0].work_id.value,
+        first_results[0].work_id.value
+    );
 
     let mut r = repo.work_parent_packs();
     let found_parent = r

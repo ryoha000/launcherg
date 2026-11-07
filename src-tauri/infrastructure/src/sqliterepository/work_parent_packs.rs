@@ -1,9 +1,7 @@
 use crate::sqliterepository::sqliterepository::RepositoryImpl;
 use domain::{
-    repository::work_parent_packs::WorkParentPacksRepository,
-    work_parent_pack::ParentPackKey,
-    works::Work,
-    StrId,
+    repository::work_parent_packs::WorkParentPacksRepository, work_parent_pack::ParentPackKey,
+    works::Work, StrId,
 };
 
 impl WorkParentPacksRepository for RepositoryImpl<domain::work_parent_pack::WorkParentPack> {
@@ -54,24 +52,27 @@ impl WorkParentPacksRepository for RepositoryImpl<domain::work_parent_pack::Work
             category,
             subcategory,
         } = parent_pack;
-        let row: Option<(i64,)> = self.executor.with_conn(|conn| {
-            Box::pin(async move {
-                Ok(sqlx::query_as(
-                    r#"SELECT 1 FROM work_parent_packs
+        let row: Option<(i64,)> = self
+            .executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    Ok(sqlx::query_as(
+                        r#"SELECT 1 FROM work_parent_packs
                        WHERE work_id=?
                          AND parent_pack_store_id=?
                          AND parent_pack_category=?
                          AND parent_pack_subcategory=?
                        LIMIT 1"#,
-                )
-                .bind(work_id_str)
-                .bind(store_id)
-                .bind(category)
-                .bind(subcategory)
-                .fetch_optional(conn)
-                .await?)
+                    )
+                    .bind(work_id_str)
+                    .bind(store_id)
+                    .bind(category)
+                    .bind(subcategory)
+                    .fetch_optional(conn)
+                    .await?)
+                })
             })
-        }).await?;
+            .await?;
         Ok(row.is_some())
     }
 

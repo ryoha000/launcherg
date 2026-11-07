@@ -360,7 +360,11 @@ impl crate::repository::app_settings::AppSettingsRepository for TestRepositories
         &mut self,
         settings: &crate::repository::app_settings::AppStorageSettings,
     ) -> anyhow::Result<()> {
-        self.app_settings.lock().await.set_storage_settings(settings).await
+        self.app_settings
+            .lock()
+            .await
+            .set_storage_settings(settings)
+            .await
     }
 }
 

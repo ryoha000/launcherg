@@ -83,7 +83,9 @@ enum Backend {
         handle: Arc<AppHandle>,
         resolver: Arc<dyn SavePathResolver>,
     },
-    Host { resolver: Arc<dyn SavePathResolver> },
+    Host {
+        resolver: Arc<dyn SavePathResolver>,
+    },
 }
 
 pub struct IconServiceImpl {
@@ -129,8 +131,8 @@ impl IconService for IconServiceImpl {
     async fn save_icon_from_path(&self, id: &StrId<Work>, source_path: &str) -> anyhow::Result<()> {
         match &self.backend {
             Backend::Tauri { handle, resolver } => {
-                let _ = domain_save_icon_to_png(handle, resolver.as_ref(), source_path, id)?
-                    .await??;
+                let _ =
+                    domain_save_icon_to_png(handle, resolver.as_ref(), source_path, id)?.await??;
                 Ok(())
             }
             Backend::Host { resolver } => {

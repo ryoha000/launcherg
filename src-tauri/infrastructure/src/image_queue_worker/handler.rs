@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::convert::TryFrom;
+use std::sync::Arc;
 
 use anyhow::Result;
 use derive_new::new;

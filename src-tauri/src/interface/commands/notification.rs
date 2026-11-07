@@ -21,7 +21,10 @@ pub async fn show_os_notification(
     }
 
     let mut builder = app.notification().builder().title(title);
-    if let Ok(icon_path) = app.path().resolve("icons/32x32.png", BaseDirectory::Resource) {
+    if let Ok(icon_path) = app
+        .path()
+        .resolve("icons/32x32.png", BaseDirectory::Resource)
+    {
         builder = builder.icon(icon_path.to_string_lossy().to_string());
     }
     if let Some(body) = body {
@@ -47,9 +50,7 @@ fn show_windows_notification(
         .filter(|url| !url.trim().is_empty())
         .map(std::borrow::ToOwned::to_owned);
 
-    let mut toast = Toast::new(&app_id)
-        .title(title)
-        .duration(Duration::Short);
+    let mut toast = Toast::new(&app_id).title(title).duration(Duration::Short);
 
     if let Some(body) = body.filter(|value| !value.is_empty()) {
         toast = toast.text1(body);

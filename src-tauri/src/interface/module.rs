@@ -25,8 +25,9 @@ use crate::{
         all_game_cache::AllGameCacheUseCase, app_settings::AppSettingsUseCase,
         erogamescape::ErogamescapeUseCase, extension_manager::ExtensionManagerUseCase,
         file::FileUseCase, host_log::HostLogUseCase, image_queue::ImageQueueUseCase,
-        process::ProcessUseCase, work::WorkUseCase, work_link_pending_exe::WorkLinkPendingExeUseCase,
-        work_pipeline::WorkPipelineUseCase, work_thumbnail::WorkThumbnailUseCase,
+        process::ProcessUseCase, work::WorkUseCase,
+        work_link_pending_exe::WorkLinkPendingExeUseCase, work_pipeline::WorkPipelineUseCase,
+        work_thumbnail::WorkThumbnailUseCase,
     },
 };
 use domain::game_matcher::{GameMatcher, Matcher as GameMatcherImpl};
@@ -128,7 +129,8 @@ pub trait ModulesExt {
     fn work_thumbnail_use_case(
         &self,
     ) -> &WorkThumbnailUseCase<SqliteRepositoryManager, SqliteRepositories>;
-    fn save_path_resolver(&self) -> &Arc<dyn domain::service::save_path_resolver::SavePathResolver>;
+    fn save_path_resolver(&self)
+        -> &Arc<dyn domain::service::save_path_resolver::SavePathResolver>;
     fn app_settings_use_case(
         &self,
     ) -> &AppSettingsUseCase<SqliteRepositoryManager, SqliteRepositories>;
@@ -219,7 +221,9 @@ impl ModulesExt for Modules {
     ) -> &WorkThumbnailUseCase<SqliteRepositoryManager, SqliteRepositories> {
         &self.work_thumbnail_use_case
     }
-    fn save_path_resolver(&self) -> &Arc<dyn domain::service::save_path_resolver::SavePathResolver> {
+    fn save_path_resolver(
+        &self,
+    ) -> &Arc<dyn domain::service::save_path_resolver::SavePathResolver> {
         &self.save_path_resolver
     }
     fn app_settings_use_case(
@@ -338,8 +342,10 @@ impl Modules {
         );
 
         // ImageQueue のイベントハンドラ: Tauri 側は PubSub を利用
-        let pubsub_handler =
-            std::sync::Arc::new(ImageQueuePubSubHandler::new(repo_manager.clone(), pubsub.clone()));
+        let pubsub_handler = std::sync::Arc::new(ImageQueuePubSubHandler::new(
+            repo_manager.clone(),
+            pubsub.clone(),
+        ));
 
         let image_queue_runner: std::sync::Arc<
             ImageQueueRunnerImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,

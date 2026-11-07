@@ -1,8 +1,5 @@
 use crate::{
-    erogamescape::NewErogamescapeInformation,
-    work_parent_pack::ParentPackKey,
-    works::Work,
-    StrId,
+    erogamescape::NewErogamescapeInformation, work_parent_pack::ParentPackKey, works::Work, StrId,
 };
 
 /// Work の一意キーを表す enum

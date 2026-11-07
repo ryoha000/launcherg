@@ -404,7 +404,11 @@ impl domain::repository::app_settings::AppSettingsRepository for TestRepositorie
         &mut self,
         settings: &domain::repository::app_settings::AppStorageSettings,
     ) -> anyhow::Result<()> {
-        self.app_settings.lock().await.set_storage_settings(settings).await
+        self.app_settings
+            .lock()
+            .await
+            .set_storage_settings(settings)
+            .await
     }
 }
 

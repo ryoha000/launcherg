@@ -35,7 +35,10 @@ fn resolve_open_folder_path(path: &str) -> anyhow::Result<String> {
     let mut resolved_path = path.to_string();
     if path.to_lowercase().ends_with(".lnk") {
         let windows = crate::infrastructure::windowsimpl::windows::Windows::new();
-        if let Ok(metadatas) = windows.shell_link().get_lnk_metadatas(vec![path.to_string()]) {
+        if let Ok(metadatas) = windows
+            .shell_link()
+            .get_lnk_metadatas(vec![path.to_string()])
+        {
             if let Some(meta) = metadatas.get(path) {
                 resolved_path = meta.path.clone();
             }

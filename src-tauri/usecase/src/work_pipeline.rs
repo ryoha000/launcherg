@@ -153,10 +153,7 @@ where
                     Ok(_) => {
                         discovered_count += 1;
                         let _ = pubsub.notify(PubSubEvent::ScanCandidateDiscovered(
-                            ScanCandidateDiscoveredPayload::new(
-                                discovered_count,
-                                path.clone(),
-                            ),
+                            ScanCandidateDiscoveredPayload::new(discovered_count, path.clone()),
                         ));
                     }
                     Err(tokio::sync::mpsc::error::TrySendError::Full(c)) => {
@@ -165,10 +162,7 @@ where
                         }
                         discovered_count += 1;
                         let _ = pubsub.notify(PubSubEvent::ScanCandidateDiscovered(
-                            ScanCandidateDiscoveredPayload::new(
-                                discovered_count,
-                                path.clone(),
-                            ),
+                            ScanCandidateDiscoveredPayload::new(discovered_count, path.clone()),
                         ));
                     }
                     Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => break,

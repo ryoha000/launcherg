@@ -10,7 +10,11 @@ use crate::interface::module::{Modules, ModulesExt};
 pub async fn get_storage_settings(
     modules: State<'_, Arc<Modules>>,
 ) -> anyhow::Result<StoragePathSettingsVm, CommandError> {
-    Ok(modules.app_settings_use_case().get_storage_settings().await?.into())
+    Ok(modules
+        .app_settings_use_case()
+        .get_storage_settings()
+        .await?
+        .into())
 }
 
 #[tauri::command]

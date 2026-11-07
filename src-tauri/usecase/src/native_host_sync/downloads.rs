@@ -459,7 +459,10 @@ fn extract_game_zip(source: &Path, destination: &Path) -> anyhow::Result<()> {
         let relative = Path::new(&name);
         anyhow::ensure!(
             !name.contains([':', '\0'])
-                && relative.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir)),
+                && relative.components().all(|part| matches!(
+                    part,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )),
             "ZIP内に不正なパスがあります: {name}"
         );
         let target = destination.join(relative);

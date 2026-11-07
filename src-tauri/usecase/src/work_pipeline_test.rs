@@ -150,11 +150,13 @@ mod tests {
         let pubsub = MockPubSub::default();
         let mut fs = MockFileSystem::new();
         fs.expect_walk_dir().returning(|_, _| {
-            Ok(Box::new(vec![
-                WorkCandidate::new(PathBuf::from("a.exe"), CandidateKind::Exe),
-                WorkCandidate::new(PathBuf::from("b.exe"), CandidateKind::Exe),
-            ]
-            .into_iter()))
+            Ok(Box::new(
+                vec![
+                    WorkCandidate::new(PathBuf::from("a.exe"), CandidateKind::Exe),
+                    WorkCandidate::new(PathBuf::from("b.exe"), CandidateKind::Exe),
+                ]
+                .into_iter(),
+            ))
         });
         let fs = Arc::new(fs);
         let extractor = Arc::new(MockMetadataExtractor::new());

@@ -967,9 +967,11 @@ async fn test_update_install_by_work_id_upsert() {
     // Work を作成
     let work_id = {
         let mut r = repo.work();
-        r.upsert(&domain::works::NewWork::new("インストール日時更新テスト".into()))
-            .await
-            .unwrap()
+        r.upsert(&domain::works::NewWork::new(
+            "インストール日時更新テスト".into(),
+        ))
+        .await
+        .unwrap()
     };
 
     // 初回 INSERT: install_at と original_path を設定
@@ -981,9 +983,13 @@ async fn test_update_install_by_work_id_upsert() {
 
     {
         let mut r = repo.work();
-        r.update_install_by_work_id(work_id.clone(), first_install_at_dt, first_original_path.clone())
-            .await
-            .unwrap();
+        r.update_install_by_work_id(
+            work_id.clone(),
+            first_install_at_dt,
+            first_original_path.clone(),
+        )
+        .await
+        .unwrap();
     }
 
     // 初回 INSERT が正しく保存されたことを確認
@@ -1003,13 +1009,12 @@ async fn test_update_install_by_work_id_upsert() {
     );
 
     // original_path をデータベースから直接確認
-    let row: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT original_path FROM work_installs WHERE work_id = ?",
-    )
-    .bind(&work_id.value)
-    .fetch_optional(&test_db.pool)
-    .await
-    .unwrap();
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT original_path FROM work_installs WHERE work_id = ?")
+            .bind(&work_id.value)
+            .fetch_optional(&test_db.pool)
+            .await
+            .unwrap();
     assert_eq!(
         row.map(|r| r.0).flatten(),
         Some(first_original_path),
@@ -1025,9 +1030,13 @@ async fn test_update_install_by_work_id_upsert() {
 
     {
         let mut r = repo.work();
-        r.update_install_by_work_id(work_id.clone(), second_install_at_dt, second_original_path.clone())
-            .await
-            .unwrap();
+        r.update_install_by_work_id(
+            work_id.clone(),
+            second_install_at_dt,
+            second_original_path.clone(),
+        )
+        .await
+        .unwrap();
     }
 
     // UPDATE が正しく反映されたことを確認
@@ -1052,13 +1061,12 @@ async fn test_update_install_by_work_id_upsert() {
     );
 
     // original_path の更新を確認
-    let row_after: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT original_path FROM work_installs WHERE work_id = ?",
-    )
-    .bind(&work_id.value)
-    .fetch_optional(&test_db.pool)
-    .await
-    .unwrap();
+    let row_after: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT original_path FROM work_installs WHERE work_id = ?")
+            .bind(&work_id.value)
+            .fetch_optional(&test_db.pool)
+            .await
+            .unwrap();
     assert_eq!(
         row_after.map(|r| r.0).flatten(),
         Some(second_original_path),
