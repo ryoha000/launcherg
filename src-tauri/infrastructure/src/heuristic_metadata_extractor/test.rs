@@ -6,39 +6,15 @@ use domain::{
 };
 
 #[test]
-fn manual_import_未知のゲームも選択した起動先で追加しシステムと補助ツールは拒否する() {
-    for (target, allowed) in [
-        (r"C:\games\未知のゲーム\Main.exe", true),
-        (r"C:\games\未知のゲーム\UnityCrashHandler64.exe", false),
-        (r"C:\Windows\System32\cmd.exe", false),
+fn clean_metadata_起動メニューの役割を除いて作品名を使う() {
+    for (input, expected) in [
+        (
+            "喫茶ステラと死神の蝶 スタートアップ",
+            "喫茶ステラと死神の蝶",
+        ),
+        ("ゲーム スタートアップ2", "ゲーム スタートアップ2"),
     ] {
-        let target = std::path::PathBuf::from(target);
-        let mut reader = MockLaunchMetadataReader::new();
-        let metadata = LaunchMetadata {
-            target: target.clone(),
-            product_name: String::new(),
-            file_description: String::new(),
-            has_arguments: false,
-            arguments: String::new(),
-            installed_product_name: None,
-            installation: None,
-        };
-        reader
-            .expect_read()
-            .returning(move |_| Ok(Some(metadata.clone())));
-        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
-            Arc::new(Matcher::with_default_config(vec![])),
-            Arc::new(reader),
-        );
-        let result =
-            extractor.manual_import(WorkCandidate::new(target.clone(), CandidateKind::Exe));
-        assert_eq!(result.is_ok(), allowed);
-        if allowed {
-            let work = result.unwrap();
-            assert_eq!(work.egs_id, None);
-            assert_eq!(work.title, "未知のゲーム");
-            assert_eq!(work.candidate.path, target);
-        }
+        assert_eq!(clean_metadata(input), expected);
     }
 }
 

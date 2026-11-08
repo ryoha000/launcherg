@@ -61,6 +61,56 @@ pub const INSTALL_HELPER_NAMES: [&str; 5] = [
 /// インストール済み候補の走査から除外したいディレクトリ名
 pub const INSTALL_EXCLUDE_DIR_NAMES: [&str; 1] = ["setup"];
 
+/// 起動対象から除く、既知のアンインストーラや設定・診断ツール。
+pub fn is_helper_executable(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let stem = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".lnk"))
+        .unwrap_or(&name);
+    [
+        "unins",
+        "uninst",
+        "_uninst",
+        "unitycrashhandler",
+        "notification_helper",
+        "crashreport",
+        "updater",
+        "vc_redist",
+    ]
+    .iter()
+    .any(|prefix| stem.starts_with(prefix))
+        || [
+            "supporttools",
+            "checking",
+            "setting",
+            "bhvc",
+            "reg",
+            "lighttests",
+            "tracelog",
+            "inst",
+            "patch_install",
+            "syscfg",
+            "ihs",
+            "filecheck",
+            "filescheck",
+            "filechk",
+            "enginesetting",
+            "dxsetup",
+            "updchk",
+        ]
+        .contains(&stem)
+        || [
+            "設定",
+            "チェック",
+            "セーブファイル",
+            "サポート",
+            "アンインストール",
+        ]
+        .iter()
+        .any(|word| stem.contains(word))
+}
+
 /// 無視するゲームID
 pub const IGNORE_GAME_ID: [i32; 4] = [2644, 63, 2797, 10419];
 

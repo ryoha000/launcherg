@@ -3,7 +3,7 @@ import type { WorkPathInput } from '@/lib/command'
 import type { AllGameCacheOne } from '@/lib/types'
 import { createMutation, createQuery } from '@tanstack/svelte-query'
 import { derived } from 'svelte/store'
-import { commandCopyExtensionForDevelopment, commandGetGameCandidates, commandGetIntegrationActivity, commandOpenUrl, commandRegisterLocalWork, commandRegisterWorkFromPath, commandRetryInstallation, commandSetupNativeMessagingHost, commandUpdateWorkCatalog } from '@/lib/command'
+import { commandCopyExtensionForDevelopment, commandGetGameCandidates, commandGetIntegrationActivity, commandOpenUrl, commandRegisterWorkFromPath, commandRetryInstallation, commandSetupNativeMessagingHost, commandUpdateWorkCatalog } from '@/lib/command'
 
 import { queryClient } from '@/lib/data/queryClient'
 import { queryKeys } from '@/lib/data/queryKeys'
@@ -40,13 +40,6 @@ export function useGameCandidatesQuery(path: Readable<string>) {
     queryFn: () => commandGetGameCandidates(value),
     enabled: !!value,
   })))
-}
-
-export function useRegisterLocalGameMutation() {
-  return createMutation({ mutationFn: commandRegisterLocalWork, onSuccess: async () => {
-    await sidebarWorks.refetch()
-    await queryClient.invalidateQueries({ queryKey: queryKeys.workDetails.all() })
-  } })
 }
 
 export function useUpdateWorkCatalogMutation() {

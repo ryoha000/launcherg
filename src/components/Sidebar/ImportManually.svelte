@@ -16,8 +16,6 @@
     path?: string
     errorMessage?: string
     busy?: boolean
-    allowWithoutCatalog?: boolean
-    onconfirmWithoutCatalog?: (path: string) => void
     onconfirm?: (exePath: string | null, lnkPath: string | null, gameCache: AllGameCacheOne) => void
     oncancel?: () => void
   }
@@ -30,8 +28,6 @@
     path = $bindable(''),
     errorMessage = '',
     busy = false,
-    allowWithoutCatalog = false,
-    onconfirmWithoutCatalog,
     onconfirm,
     oncancel,
   }: Props = $props()
@@ -46,10 +42,6 @@
 
   const { getNewWorkByInputs } = useImportManually()
   const onConfirm = async () => {
-    if (!idInput.trim() && allowWithoutCatalog) {
-      onconfirmWithoutCatalog?.(path)
-      return
-    }
     const val = await getNewWorkByInputs(idInput, path)
     if (val) {
       onconfirm?.(val.exePath, val.lnkPath, val.gameCache)
@@ -64,7 +56,7 @@
   title={withInputPath ? '起動ファイルからゲームを追加' : 'カタログの紐付けを変更'}
   confirmText={withInputPath ? '追加する' : '変更する'}
   {cancelText}
-  confirmDisabled={busy || (!idInput && !allowWithoutCatalog) || (!path && withInputPath)}
+  confirmDisabled={busy || !idInput.trim() || (!path && withInputPath)}
   onconfirm={onConfirm}
 >
   <div class='space-y-4'>
@@ -80,11 +72,11 @@
     <div class='space-y-2'>
       <Input
         bind:value={idInput}
-        label={`ErogameScapeのゲーム情報ページのURLまたはID${allowWithoutCatalog ? '（任意）' : ''}`}
+        label='ErogameScapeのゲーム情報ページのURLまたはID'
         placeholder='例：17909 または https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=17909'
         on:update={e => (idInput = e.detail.value)}
       />
-      <p class='text-(body2 text-secondary)'>{allowWithoutCatalog ? '未入力でも、起動ファイルの名前で追加できます。カタログは追加後に設定できます。' : '候補から選ぶか、ErogameScapeのゲーム情報ページのURLを入力してください。'}</p>
+      <p class='text-(body2 text-secondary)'>候補から選ぶか、ErogameScapeのゲーム情報ページのURLを入力してください。</p>
       {#if candidates.length !== 0}
         <div class='pl-2 space-y-1'>
           <h4 class='mb-1 text-(body text-primary) font-medium'>このファイルに該当するゲームの候補</h4>

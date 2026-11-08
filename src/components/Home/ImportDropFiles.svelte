@@ -5,7 +5,7 @@
   import { get } from 'svelte/store'
   import { useFileDrop } from '@/components/Home/fileDrop.svelte'
   import ImportManually from '@/components/Sidebar/ImportManually.svelte'
-  import { useRegisterGameMutation, useRegisterLocalGameMutation } from '@/lib/data/queries/integrationActivity'
+  import { useRegisterGameMutation } from '@/lib/data/queries/integrationActivity'
   import { showInfoToast } from '@/lib/toast'
 
   const { targetFileAccessor, popToTargetFile, startListening, stopListening } = useFileDrop()
@@ -16,7 +16,6 @@
   let isOpenImportFileDrop = $derived(targetFileAccessor() !== undefined)
 
   const register = useRegisterGameMutation()
-  const registerLocal = useRegisterLocalGameMutation()
   let error = $state('')
   const next = () => {
     popToTargetFile()
@@ -42,15 +41,6 @@
     }
     catch (cause) { error = String(cause) }
   }
-  const importWithoutCatalog = async (path: string) => {
-    error = ''
-    try {
-      await get(registerLocal).mutateAsync(path.toLowerCase().endsWith('.exe') ? { type: 'exe', exePath: path } : { type: 'lnk', lnkPath: path })
-      isOpenImportFileDrop = false
-      setTimeout(next, 0)
-    }
-    catch (cause) { error = String(cause) }
-  }
   const skipImport = () => {
     isOpenImportFileDrop = false
     setTimeout(next, 0)
@@ -61,9 +51,7 @@
   bind:isOpen={isOpenImportFileDrop}
   path={targetFileAccessor()}
   cancelText='Skip'
-  allowWithoutCatalog
-  onconfirmWithoutCatalog={importWithoutCatalog}
-  busy={$register.isPending || $registerLocal.isPending}
+  busy={$register.isPending}
   errorMessage={error}
   onconfirm={importManually}
   oncancel={skipImport}

@@ -17,6 +17,21 @@ mod installation;
 mod installed_products;
 mod launch_metadata;
 
+/// 読み取り専用の比較実験に使う設定。本番はすべて false。
+#[derive(Clone, Copy, Default)]
+pub struct ScanExperimentOptions {
+    pub fuzzy: bool,
+    pub single_source: bool,
+    pub allow_variant: bool,
+    pub choose_best: bool,
+    pub prefer_existing: bool,
+    pub filter_helpers: bool,
+}
+
+pub fn windows_metadata_reader() -> Arc<dyn LaunchMetadataReader> {
+    Arc::new(launch_metadata::WindowsLaunchMetadataReader::default())
+}
+
 #[derive(serde::Serialize)]
 pub struct ScanDiagnostic {
     target: Option<std::path::PathBuf>,
@@ -38,6 +53,7 @@ struct MatchEvidence {
 pub struct HeuristicMetadataExtractor {
     matcher: Arc<dyn GameMatcher + Send + Sync>,
     metadata: Arc<dyn LaunchMetadataReader>,
+    experiment_existing_ids: HashSet<i32>,
 }
 
 impl HeuristicMetadataExtractor {
@@ -52,13 +68,31 @@ impl HeuristicMetadataExtractor {
         matcher: Arc<dyn GameMatcher + Send + Sync>,
         metadata: Arc<dyn LaunchMetadataReader>,
     ) -> Self {
-        Self { matcher, metadata }
+        Self {
+            matcher,
+            metadata,
+            experiment_existing_ids: HashSet::new(),
+        }
+    }
+
+    pub fn with_experiment_existing_ids(mut self, ids: impl IntoIterator<Item = i32>) -> Self {
+        self.experiment_existing_ids = ids.into_iter().collect();
+        self
     }
 
     /// 診断と本番の登録は同じ判定を使う。未確定の段階を結果に残す。
     pub fn diagnose(
         &self,
         candidate: WorkCandidate,
+    ) -> (WorkCandidateOrResolvedWork, ScanDiagnostic) {
+        self.diagnose_experiment(candidate, ScanExperimentOptions::default())
+    }
+
+    /// 本番登録を行わず、指定条件で判定だけを比較する。
+    pub fn diagnose_experiment(
+        &self,
+        candidate: WorkCandidate,
+        options: ScanExperimentOptions,
     ) -> (WorkCandidateOrResolvedWork, ScanDiagnostic) {
         let mut diagnostic = ScanDiagnostic {
             target: None,
@@ -69,7 +103,7 @@ impl HeuristicMetadataExtractor {
             launch_candidates: Vec::new(),
             attributes: Vec::new(),
         };
-        let result = self.identify(candidate, &mut diagnostic);
+        let result = self.identify(candidate, &mut diagnostic, options);
         (result, diagnostic)
     }
 
@@ -77,11 +111,18 @@ impl HeuristicMetadataExtractor {
         &self,
         candidate: WorkCandidate,
         diagnostic: &mut ScanDiagnostic,
+        options: ScanExperimentOptions,
     ) -> WorkCandidateOrResolvedWork {
         let Some(mut metadata) = self.metadata.read(&candidate).ok().flatten() else {
             return WorkCandidateOrResolvedWork::Candidate(candidate);
         };
         diagnostic.target = Some(metadata.target.clone());
+        if options.filter_helpers
+            && (experiment_helper(&candidate.path) || experiment_helper(&metadata.target))
+        {
+            diagnostic.reason = "experiment_helper";
+            return WorkCandidateOrResolvedWork::Candidate(candidate);
+        }
         // Windows InstallerのキャッシュやOSのシェル起動先を本体にしない。
         let lower_path = metadata
             .target
@@ -294,7 +335,10 @@ impl HeuristicMetadataExtractor {
             }
             let (clean, attributes) = domain::game_matcher::split_installation_annotations(&query);
             diagnostic.attributes.extend(attributes);
-            let matches = self.matcher.find_scan_candidates(&clean);
+            let mut matches = self.matcher.find_scan_candidates(&clean);
+            if options.fuzzy && matches.is_empty() {
+                matches = self.matcher.find_candidates(std::slice::from_ref(&clean));
+            }
             matched_directory |= source == 8 && !matches.is_empty();
             diagnostic.evidence.push(MatchEvidence {
                 source: label,
@@ -366,7 +410,12 @@ impl HeuristicMetadataExtractor {
                 bits & 8 != 0,
             )
         };
-        catalog.sort_by(|a, b| rank(b.id).cmp(&rank(a.id)).then_with(|| a.id.cmp(&b.id)));
+        catalog.sort_by(|a, b| {
+            (options.prefer_existing && self.experiment_existing_ids.contains(&b.id))
+                .cmp(&(options.prefer_existing && self.experiment_existing_ids.contains(&a.id)))
+                .then_with(|| rank(b.id).cmp(&rank(a.id)))
+                .then_with(|| a.id.cmp(&b.id))
+        });
         let local_title = || {
             if !helper
                 && !shortcut.is_empty()
@@ -404,25 +453,38 @@ impl HeuristicMetadataExtractor {
             "conflicting_evidence"
         } else if ids.len() > 1 {
             "ambiguous_title"
-        } else if max_score < 1.0 && (installation.is_none() || max_score < 0.9) {
+        } else if max_score < 1.0
+            && (installation.is_none() || max_score < 0.9)
+            && !(options.fuzzy && max_score > 0.8)
+        {
             "no_full_title_evidence"
         } else {
             "recognized"
         };
-        if ids.len() == 1 && (max_score >= 1.0 || installation.is_some() && max_score >= 0.9) {
-            let game = &games[ids.iter().next().unwrap()];
+        let chosen = if ids.len() == 1 {
+            ids.iter().next().and_then(|id| games.get(id))
+        } else if options.choose_best {
+            catalog.first()
+        } else {
+            None
+        };
+        if let Some(game) = chosen.filter(|_| {
+            max_score >= 1.0
+                || installation.is_some() && max_score >= 0.9
+                || options.fuzzy && max_score > 0.8
+        }) {
             let sources = found
                 .iter()
                 .filter(|(_, matches)| matches.iter().any(|(g, _)| g.id == game.id))
                 .fold(0u8, |bits, (source, _)| bits | source);
-            if diagnostic.evidence.iter().any(|evidence| {
+            if !options.allow_variant && diagnostic.evidence.iter().any(|evidence| {
                 evidence.candidates.is_empty()
                     && has_conflicting_title_variant(&evidence.query, &game.gamename)
                     // パッケージの括弧書きは、製品名とリンク名等が一致する場合に限り補助情報にする。
                     && !(evidence.source == "target_directory" && has_packaging_note(&evidence.query) && (sources & !8).count_ones() >= 2)
             }) {
                 diagnostic.reason = "conflicting_title_variant";
-            } else if installation.is_none() && sources.count_ones() < 2 {
+            } else if !options.single_source && installation.is_none() && sources.count_ones() < 2 {
                 diagnostic.reason = "insufficient_independent_evidence";
             } else if has_arguments && !(self_argument && installation.as_ref().is_some_and(|i| i.launch_candidates.len() == 1) && original_target == metadata.target)
                 && ((sources & (1 | 4 | 8 | 16)).count_ones() < 2 || original_target != metadata.target)
@@ -433,7 +495,13 @@ impl HeuristicMetadataExtractor {
             } else if installation.as_ref().is_some_and(|i| i.launch_candidates.len() != 1) {
                 diagnostic.reason = "ambiguous_launch_target";
             }
-            if diagnostic.reason == "recognized" {
+            if diagnostic.reason == "recognized"
+                || options.choose_best
+                    && matches!(
+                        diagnostic.reason,
+                        "ambiguous_title" | "conflicting_evidence"
+                    )
+            {
                 let mut work =
                     ResolvedWork::new(launch_candidate, game.gamename.clone(), game.id, max_score);
                 work.installation_root = installation.as_ref().map(|i| i.root.clone());
@@ -513,6 +581,35 @@ fn generic_executable_name(name: &str) -> bool {
         .contains(&name.as_str())
 }
 
+fn experiment_helper(path: &std::path::Path) -> bool {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    [
+        "unins",
+        "uninst",
+        "_uninst",
+        "vc_redist",
+        "unitycrashhandler",
+    ]
+    .iter()
+    .any(|prefix| stem.starts_with(prefix))
+        || [
+            "dxsetup",
+            "supporttools",
+            "filescheck",
+            "filecheck",
+            "filechk",
+            "enginesetting",
+            "updchk",
+            "syscfg",
+            "tracelog",
+        ]
+        .contains(&stem.as_str())
+}
+
 fn looks_like_generated_name(name: &str) -> bool {
     name.len() >= 32 && name.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
@@ -531,16 +628,21 @@ fn has_packaging_note(name: &str) -> bool {
 fn clean_metadata(name: &str) -> String {
     // 製品情報に付く役割名だけを除去する。任意の語や版名は削らない。
     let lower = name.to_lowercase();
-    [" launcher", " 開始メニュー", " for windows"]
-        .iter()
-        .find_map(|suffix| {
-            lower
-                .ends_with(suffix)
-                .then(|| name.get(..name.len().saturating_sub(suffix.len())))
-                .flatten()
-        })
-        .unwrap_or(name)
-        .to_owned()
+    [
+        " launcher",
+        " 開始メニュー",
+        " スタートアップ",
+        " for windows",
+    ]
+    .iter()
+    .find_map(|suffix| {
+        lower
+            .ends_with(suffix)
+            .then(|| name.get(..name.len().saturating_sub(suffix.len())))
+            .flatten()
+    })
+    .unwrap_or(name)
+    .to_owned()
 }
 
 fn clean_shortcut(name: &str) -> String {
@@ -553,61 +655,6 @@ fn clean_shortcut(name: &str) -> String {
 }
 
 impl MetadataExtractor for HeuristicMetadataExtractor {
-    fn manual_import(&self, candidate: WorkCandidate) -> anyhow::Result<ResolvedWork> {
-        anyhow::ensure!(
-            matches!(candidate.kind, CandidateKind::Exe | CandidateKind::Shortcut),
-            "実行ファイルまたはショートカットを選択してください"
-        );
-        let metadata = self.metadata.read(&candidate)?.ok_or_else(|| {
-            anyhow::anyhow!("起動先の実行ファイルが見つからないか、実行形式を確認できません")
-        })?;
-        let path = metadata
-            .target
-            .to_string_lossy()
-            .replace('/', "\\")
-            .to_lowercase();
-        anyhow::ensure!(
-            ![
-                "\\windows\\installer\\",
-                "\\windows\\system32\\",
-                "\\windows\\syswow64\\"
-            ]
-            .iter()
-            .any(|p| path.contains(p)),
-            "Windowsのシステム項目は登録できません"
-        );
-        let filename = metadata
-            .target
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        anyhow::ensure!(
-            !installation::is_helper(filename)
-                && !installation::is_helper(&metadata.file_description),
-            "補助ツールではなくゲーム本体を選択してください"
-        );
-        let name = candidate
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        let title = if generic_executable_name(name) || looks_like_generated_name(name) {
-            metadata
-                .target
-                .parent()
-                .and_then(|p| p.file_name())
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| name.into())
-        } else {
-            clean_shortcut(name)
-        };
-        let mut work = ResolvedWork::new(candidate.clone(), title, 0, 0.0);
-        work.egs_id = None;
-        work.observed_path = Some(candidate.path);
-        work.launch_target = Some(metadata.target);
-        Ok(work)
-    }
-
     fn launch_target(&self, candidate: &WorkCandidate) -> Option<std::path::PathBuf> {
         self.metadata
             .read(candidate)
@@ -620,6 +667,8 @@ impl MetadataExtractor for HeuristicMetadataExtractor {
     }
 }
 
+#[cfg(test)]
+mod experiment_test;
 #[cfg(test)]
 mod recognition_test;
 #[cfg(test)]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use domain::{
     game_matcher::config::{
-        INSTALL_EXCLUDE_DIR_NAMES, INSTALL_HELPER_NAMES, INSTALL_PRIORITY_NAMES,
+        is_helper_executable, INSTALL_EXCLUDE_DIR_NAMES, INSTALL_PRIORITY_NAMES,
     },
     repository::{
         manager::RepositoryManager,
@@ -25,7 +25,6 @@ use domain::{
 struct InstallCandidateRank {
     kind_score: i32,
     exact_name_score: i32,
-    helper_score: i32,
     stem_len: Reverse<usize>,
     path: Reverse<String>,
 }
@@ -375,13 +374,11 @@ where
             .unwrap_or_default()
             .to_lowercase();
         let file_name_is_priority = INSTALL_PRIORITY_NAMES.iter().any(|name| file_name == *name);
-        let file_name_is_helper = INSTALL_HELPER_NAMES.iter().any(|name| file_name == *name);
 
         // 主exeは「インストール先ディレクトリ名」またはその直下の親フォルダ名と
         // 名前が近いことが多い。helper や補助ツールは名前がずれやすいので、
         // ここではディレクトリ名/親フォルダ名と一致する候補を優先する。
-        // さらに、既知の主 exe 名は完全一致で強く優先し、既知の helper 名は
-        // 完全一致で強く後回しにする。
+        // さらに、既知の主 exe 名は完全一致で強く優先する。
         let exact_name_score = if file_name_is_priority {
             2
         } else if !install_dir_name.is_empty()
@@ -394,18 +391,22 @@ where
             0
         };
 
-        let helper_penalty = if file_name_is_helper { 3 } else { 0 };
-
         InstallCandidateRank {
             kind_score,
             exact_name_score,
-            helper_score: -helper_penalty,
             stem_len: Reverse(stem.len()),
             path: Reverse(path_string),
         }
     }
 
     fn is_excluded_install_candidate(path: &Path) -> bool {
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(is_helper_executable)
+        {
+            return true;
+        }
         path.ancestors()
             .filter_map(|ancestor| ancestor.file_name())
             .filter_map(|name| name.to_str())
@@ -655,6 +656,24 @@ mod tests {
                     ("SupportTools.exe", CandidateKind::Exe),
                 ],
                 expected_file_name: Some("realsister_.exe"),
+            },
+            Case {
+                name: "診断やセットアップ補助ツールは本体にしない",
+                candidates: vec![
+                    ("FileCheck.exe", CandidateKind::Exe),
+                    ("DXSETUP.exe", CandidateKind::Exe),
+                    ("vc_redist.x86.exe", CandidateKind::Exe),
+                    ("Game.exe", CandidateKind::Exe),
+                ],
+                expected_file_name: Some("Game.exe"),
+            },
+            Case {
+                name: "補助ツールだけなら起動先を登録しない",
+                candidates: vec![
+                    ("FileCheck.exe", CandidateKind::Exe),
+                    ("DXSETUP.exe", CandidateKind::Exe),
+                ],
+                expected_file_name: None,
             },
         ];
 

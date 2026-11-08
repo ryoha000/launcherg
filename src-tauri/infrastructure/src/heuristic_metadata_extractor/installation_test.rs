@@ -92,3 +92,40 @@ fn inspect_拡張子だけexeのファイルを本体にしない() {
     fs::write(dir.path().join("Fake.pfs"), "data").unwrap();
     assert!(inspect(&dir.path().join("Fake.exe")).is_none());
 }
+
+#[test]
+fn is_helper_補助ツールとゲーム本体を区別する() {
+    for (name, expected) in [
+        ("FileCheck.exe", true),
+        ("Filechk.exe", true),
+        ("EngineSetting.exe", true),
+        ("DXSETUP.exe", true),
+        ("vc_redist.x86.exe", true),
+        ("_uninst.exe", true),
+        ("updchk.exe", true),
+        ("ゲームの設定.lnk", true),
+        ("Game.exe", false),
+        ("setup.exe", false),
+        ("FileCheckerAdventure.exe", false),
+    ] {
+        assert_eq!(is_helper(name), expected, "{name}");
+    }
+}
+
+#[test]
+fn inspect_補助ツールを候補から外して同じフォルダの本体を見つける() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["script.arc", "voice.arc", "bgm.arc"] {
+        fs::write(dir.path().join(name), b"data").unwrap();
+    }
+    for name in [
+        "Game.exe",
+        "FileCheck.exe",
+        "DXSETUP.exe",
+        "vc_redist.x86.exe",
+    ] {
+        pe(&dir.path().join(name));
+    }
+    let result = inspect(&dir.path().join("FileCheck.exe")).unwrap();
+    assert_eq!(result.launch_candidates, vec![dir.path().join("Game.exe")]);
+}

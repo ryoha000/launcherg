@@ -15,8 +15,25 @@ pub fn split_installation_annotations(value: &str) -> (String, Vec<String>) {
     let mut title = value.trim().to_owned();
     let mut attributes = Vec::new();
     loop {
+        let patch = title
+            .strip_suffix(')')
+            .and_then(|s| s.rsplit_once('('))
+            .or_else(|| title.strip_suffix('）').and_then(|s| s.rsplit_once('（')));
+        if let Some((base, note)) = patch {
+            if note.starts_with("修正パッチ") && note.ends_with("適用済み") {
+                attributes.push(note.to_owned());
+                title = base.trim().to_owned();
+                continue;
+            }
+        }
         let mut changed = false;
-        for suffix in ["アペンド適用済み", "ダウンロード版", "DL版", "PC版"] {
+        for suffix in [
+            "アペンド適用済み",
+            "ダウンロード版",
+            "DL版データ",
+            "DL版",
+            "PC版",
+        ] {
             if let Some(base) = title.strip_suffix(suffix) {
                 attributes.push(suffix.to_owned());
                 title = base.trim().to_owned();

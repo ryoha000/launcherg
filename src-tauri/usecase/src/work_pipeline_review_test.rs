@@ -121,48 +121,75 @@ async fn protect_existing_registrations_同じ保存先の別作品と既存起�
 
 #[tokio::test]
 async fn enrich_本体認識済みの確認待ちを通知して探索済みキャッシュに入れない() {
-    let repos = TestRepositories::default();
-    let mut extractor = MockMetadataExtractor::new();
-    extractor.expect_enrich().times(1).returning(|candidate| {
-        Ok(WorkCandidateOrResolvedWork::Recognized(RecognizedWork {
-            candidate,
-            title: "同名のゲーム".into(),
-            root: r"C:\game\Same".into(),
-            catalog_score: 1.0,
-            catalog_candidates: vec![(1, "同名のゲーム".into()), (2, "同名のゲーム".into())],
-            launch_candidates: vec![r"C:\game\Same\Main.exe".into()],
-            launch_candidate: Some(WorkCandidate::new(
+    for candidates in [
+        vec![],
+        vec![(1, "同名のゲーム".into()), (2, "同名のゲーム".into())],
+    ] {
+        let repos = TestRepositories::default();
+        let mut extractor = MockMetadataExtractor::new();
+        let expected_count = candidates.len();
+        extractor
+            .expect_enrich()
+            .times(1)
+            .returning(move |candidate| {
+                Ok(WorkCandidateOrResolvedWork::Recognized(RecognizedWork {
+                    candidate,
+                    title: "同名のゲーム".into(),
+                    root: r"C:\game\Same".into(),
+                    catalog_score: 1.0,
+                    catalog_candidates: candidates.clone(),
+                    launch_candidates: vec![r"C:\game\Same\Main.exe".into()],
+                    launch_candidate: Some(WorkCandidate::new(
+                        r"C:\game\Same\Main.exe".into(),
+                        CandidateKind::Exe,
+                    )),
+                    reason: "ambiguous_title".into(),
+                }))
+            });
+        let events = Events::default();
+        let uc = WorkPipelineUseCase::new(
+            Arc::new(TestRepositoryManager::new(repos)),
+            events.clone(),
+            Arc::new(MockFileSystem::new()),
+            Arc::new(extractor),
+            Arc::new(MockDuplicateResolver::new()),
+            Arc::new(DirsSavePathResolver::default()),
+            Arc::new(MockWorkLinker::new()),
+            Arc::new(MockWorkRegistrationService::new()),
+        );
+        let (resolved, explored, count) = uc
+            .enrich_candidates_parallel_stream(futures::stream::iter(vec![WorkCandidate::new(
                 r"C:\game\Same\Main.exe".into(),
                 CandidateKind::Exe,
-            )),
-            reason: "ambiguous_title".into(),
-        }))
-    });
-    let events = Events::default();
+            )]))
+            .await;
+        assert!(resolved.is_empty());
+        assert!(explored.is_empty());
+        assert_eq!(count, 1);
+        assert!(events.0.lock().unwrap().iter().any(|e| matches!(e, PubSubEvent::ScanEnrichResult(p) if p.status == "recognized" && p.egs_id.is_none() && p.catalog_candidates.len() == expected_count && p.launch_candidates.len() == 1)));
+    }
+}
+
+#[tokio::test]
+async fn persist_作品情報がない候補は登録処理に渡さない() {
+    let mut registrar = MockWorkRegistrationService::new();
+    registrar.expect_register_local().times(0);
     let uc = WorkPipelineUseCase::new(
-        Arc::new(TestRepositoryManager::new(repos)),
-        events.clone(),
+        Arc::new(TestRepositoryManager::new(TestRepositories::default())),
+        Events::default(),
         Arc::new(MockFileSystem::new()),
-        Arc::new(extractor),
+        Arc::new(MockMetadataExtractor::new()),
         Arc::new(MockDuplicateResolver::new()),
         Arc::new(DirsSavePathResolver::default()),
         Arc::new(MockWorkLinker::new()),
-        Arc::new(MockWorkRegistrationService::new()),
+        Arc::new(registrar),
     );
-    let (resolved, explored, count) = uc
-        .enrich_candidates_parallel_stream(futures::stream::iter(vec![WorkCandidate::new(
-            r"C:\game\Same\Main.exe".into(),
-            CandidateKind::Exe,
-        )]))
-        .await;
-    assert_eq!(resolved.len(), 1);
-    assert_eq!(resolved[0].egs_id, Some(1));
-    assert_eq!(
-        resolved[0].review_reason.as_deref(),
-        Some("provisional_catalog")
+    let mut work = ResolvedWork::new(
+        WorkCandidate::new(r"C:\game\unknown.exe".into(), CandidateKind::Exe),
+        "未確定".into(),
+        1,
+        1.0,
     );
-    assert_eq!(resolved[0].candidate.kind, CandidateKind::Exe);
-    assert!(explored.is_empty());
-    assert_eq!(count, 1);
-    assert!(events.0.lock().unwrap().iter().any(|e| matches!(e, PubSubEvent::ScanEnrichResult(p) if p.status == "recognized" && p.egs_id.is_none() && p.catalog_candidates.len() == 2 && p.launch_candidates.len() == 1)));
+    work.egs_id = None;
+    assert!(uc.persist(&[work]).await.is_err());
 }

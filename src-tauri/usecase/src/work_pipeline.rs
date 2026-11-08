@@ -113,15 +113,6 @@ where
         Ok(deduped.into_iter().map(|r| r.title).collect())
     }
 
-    pub async fn import_without_catalog(&self, candidate: WorkCandidate) -> anyhow::Result<()> {
-        let extractor = self.extractor.clone();
-        let item =
-            tokio::task::spawn_blocking(move || extractor.manual_import(candidate)).await??;
-        let (items, _) = self.protect_existing_registrations(vec![item]).await?;
-        self.persist(&items).await?;
-        Ok(())
-    }
-
     pub(crate) async fn open_candidate_stream(
         &self,
         roots: &[std::path::PathBuf],
@@ -273,17 +264,19 @@ where
                 WorkCandidateOrResolvedWork::Candidate(c) => {
                     Some(c.path.to_string_lossy().to_string())
                 }
-                WorkCandidateOrResolvedWork::Resolved(r) => {
+                WorkCandidateOrResolvedWork::Resolved(r) if r.egs_id.is_some() => {
                     Some(r.candidate.path.to_string_lossy().to_string())
                 }
+                WorkCandidateOrResolvedWork::Resolved(_) => None,
             })
             .collect();
         let results = enriched
             .into_iter()
             .filter_map(|v| match v {
                 WorkCandidateOrResolvedWork::Candidate(_) => None,
-                WorkCandidateOrResolvedWork::Recognized(work) => Some(work.into_importable()),
-                WorkCandidateOrResolvedWork::Resolved(r) => Some(r),
+                WorkCandidateOrResolvedWork::Recognized(_) => None,
+                WorkCandidateOrResolvedWork::Resolved(r) if r.egs_id.is_some() => Some(r),
+                WorkCandidateOrResolvedWork::Resolved(_) => None,
             })
             .collect();
         let count = processed.load(Ordering::Relaxed) as usize;
@@ -306,6 +299,10 @@ where
     }
 
     pub(crate) async fn persist(&self, deduped: &[ResolvedWork]) -> anyhow::Result<usize> {
+        anyhow::ensure!(
+            deduped.iter().all(|item| item.egs_id.is_some()),
+            "作品情報を特定できないゲームは追加できません"
+        );
         if deduped.is_empty() {
             return Ok(0);
         }

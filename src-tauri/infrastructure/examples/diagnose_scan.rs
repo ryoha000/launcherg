@@ -128,12 +128,11 @@ fn diagnose(
             "path": candidate.path, "matched": false, "recognized": false,
         }),
         WorkCandidateOrResolvedWork::Recognized(work) => {
-            let imported = work.clone().into_importable();
             serde_json::json!({
                 "path": input_path, "matched": false, "recognized": true,
-                "title": imported.title, "egsId": imported.egs_id, "provisional": imported.egs_id.is_some(), "catalogCandidates": work.catalog_candidates,
+                "title": work.title, "egsId": null, "catalogCandidates": work.catalog_candidates,
                 "launchCandidates": work.launch_candidates, "installationRoot": work.root,
-                "launchPath": work.launch_candidate.as_ref().map(|c| &c.path), "importable": true,
+                "launchPath": work.launch_candidate.as_ref().map(|c| &c.path), "importable": false,
             })
         }
         WorkCandidateOrResolvedWork::Resolved(work) => serde_json::json!({

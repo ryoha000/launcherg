@@ -5,14 +5,11 @@ import type {
   ScanCandidateDiscoveredPayload,
   ScanExploreFinishedPayload,
 } from '../../lib/event/types'
-import type { ScanReview } from './scanReviews'
 import { useEvent } from '../../lib/event'
-import { readScanReviews, saveScanReviews } from './scanReviews'
 
 export type ScanTaskStatus = 'idle' | 'running' | 'done'
 
 export interface ScanProgressState {
-  reviews: ScanReview[]
   startedAt: number | null
   elapsedSeconds: number
   explore: {
@@ -36,7 +33,6 @@ export interface ScanProgressState {
 
 function createInitialState(): ScanProgressState {
   return {
-    reviews: readScanReviews(),
     startedAt: null,
     elapsedSeconds: 0,
     explore: {
@@ -162,37 +158,9 @@ export function useImportProgress() {
           resolvedRoots.add(key)
           break
         case 'recognized':
-          if (!resolvedRoots.has(key))
-            progress.judge.recognizedCount += 1
-          resolvedRoots.add(key)
-          progress.reviews = progress.reviews.filter(r => r.key !== key)
-          progress.reviews.push({
-            key,
-            title: payload.title ?? payload.path,
-            reason: payload.reviewReason ?? 'no_full_title_evidence',
-            launches: payload.launchCandidates ?? [],
-            catalogs: payload.catalogCandidates ?? [],
-          })
-          break
-        case 'imported':
-        case 'existing':
-        case 'existing_conflict':
-          progress.reviews = progress.reviews.filter(r => r.key !== key)
-          if (!payload.reviewReason)
-            break
-          progress.reviews.push({
-            key,
-            title: payload.title ?? payload.path,
-            reason: payload.reviewReason ?? 'no_full_title_evidence',
-            launches: payload.launchCandidates ?? [],
-            catalogs: payload.catalogCandidates ?? [],
-            workId: payload.workId ?? undefined,
-            registered: !!payload.workId,
-          })
           break
         default: break
       }
-      saveScanReviews(progress.reviews)
       completeJudgeIfReady()
     })
 

@@ -109,8 +109,6 @@ pub trait MetadataExtractor {
     fn enrich(&self, c: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork>;
     /// 既存登録との保存先比較に使う。タイトルの推測には使わない。
     fn launch_target(&self, c: &WorkCandidate) -> Option<PathBuf>;
-    /// ユーザーが選んだ実行ファイルをカタログなしで追加する。実在・形式・役割は検証する。
-    fn manual_import(&self, candidate: WorkCandidate) -> anyhow::Result<ResolvedWork>;
 }
 
 /// 実行せずに取得できる、起動先と実行ファイルの情報。
@@ -145,44 +143,6 @@ pub struct RecognizedWork {
     pub launch_candidates: Vec<PathBuf>,
     pub launch_candidate: Option<WorkCandidate>,
     pub reason: String,
-}
-
-impl RecognizedWork {
-    pub fn into_importable(self) -> ResolvedWork {
-        let candidate = self
-            .launch_candidate
-            .unwrap_or_else(|| WorkCandidate::new(self.root.clone(), CandidateKind::Folder));
-        let launch_target = (candidate.kind != CandidateKind::Folder)
-            .then(|| self.launch_candidates.first().cloned())
-            .flatten();
-        let selected = self.catalog_candidates.first();
-        let review_reason = if selected.is_some()
-            && matches!(
-                self.reason.as_str(),
-                "ambiguous_title"
-                    | "conflicting_evidence"
-                    | "conflicting_title_variant"
-                    | "no_full_title_evidence"
-            ) {
-            "provisional_catalog".to_owned()
-        } else {
-            self.reason
-        };
-        ResolvedWork {
-            candidate,
-            title: selected
-                .map(|(_, title)| title.clone())
-                .unwrap_or(self.title),
-            egs_id: selected.map(|(id, _)| *id),
-            distance: self.catalog_score,
-            installation_root: Some(self.root),
-            observed_path: Some(self.candidate.path),
-            launch_target,
-            review_reason: Some(review_reason),
-            catalog_candidates: self.catalog_candidates,
-            launch_candidates: self.launch_candidates,
-        }
-    }
 }
 
 #[mockall::automock]

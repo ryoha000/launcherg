@@ -120,6 +120,17 @@ tasks:
     cmds:
       - pwsh.exe -NoProfile -Command "cargo bench -p domain"
 
+  build:scan-matrix:
+    dir: src-tauri
+    cmds:
+      - pwsh.exe -NoProfile -Command "cargo build -p infrastructure --example evaluate_scan --example evaluate_icons"
+      - pwsh.exe -NoProfile -Command "Copy-Item -LiteralPath 'bin/extract-icon-x86_64-pc-windows-msvc.exe' -Destination 'target/debug/examples/extract-icon.exe' -Force"
+
+  experiment:egs-cache:
+    dir: browser-extension/background
+    cmds:
+      - pwsh.exe -NoProfile -Command "pnpm exec vitest run src/adapter/egs/resolver.experiment.test.ts"
+
   # check:src-tauri:native-messaging-host
   check:native-messaging-host:
     dir: src-tauri/native-messaging-host

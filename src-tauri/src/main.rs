@@ -146,7 +146,6 @@ fn main() {
             commands::works::launch_work,
             commands::works::delete_work,
             commands::works::register_work_from_path,
-            commands::works::register_local_work,
             commands::works::update_work_catalog,
             commands::works::process_pending_exe_links,
             commands::image_queue::get_image_save_queue,

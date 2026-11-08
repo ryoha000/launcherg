@@ -5,41 +5,7 @@ use super::launch_metadata::{is_pe_executable, version_strings};
 
 /// 名前は除外と優先度にだけ使い、ゲームであることの根拠にはしない。
 pub(super) fn is_helper(name: &str) -> bool {
-    let name = name.to_lowercase();
-    let stem = name.strip_suffix(".exe").unwrap_or(&name);
-    [
-        "unins",
-        "uninst",
-        "unitycrashhandler",
-        "notification_helper",
-        "crashreport",
-        "updater",
-    ]
-    .iter()
-    .any(|prefix| stem.starts_with(prefix))
-        || [
-            "supporttools",
-            "checking",
-            "setting",
-            "bhvc",
-            "reg",
-            "lighttests",
-            "tracelog",
-            "inst",
-            "patch_install",
-            "syscfg",
-            "ihs",
-        ]
-        .contains(&stem)
-        || [
-            "設定",
-            "チェック",
-            "セーブファイル",
-            "サポート",
-            "アンインストール",
-        ]
-        .iter()
-        .any(|word| stem.contains(word))
+    domain::game_matcher::config::is_helper_executable(name)
 }
 
 pub(super) fn is_menu(stem: &str) -> bool {

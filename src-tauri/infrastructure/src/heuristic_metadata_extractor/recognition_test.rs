@@ -6,7 +6,42 @@ use domain::{
 };
 
 #[test]
-fn diagnose_同名や根拠の不一致でも最上位を選び起動先が未定でも紐付ける() {
+fn diagnose_パッチ済みフォルダとスタートアップの説明から作品を特定する() {
+    let target = std::path::PathBuf::from(
+        r"C:\games\喫茶ステラと死神の蝶 DL版データ(修正パッチ1.31適用済み)\startup.exe",
+    );
+    let mut reader = MockLaunchMetadataReader::new();
+    let metadata = LaunchMetadata {
+        target: target.clone(),
+        product_name: "喫茶ステラと死神の蝶".into(),
+        file_description: "喫茶ステラと死神の蝶 スタートアップ".into(),
+        arguments: String::new(),
+        has_arguments: false,
+        installed_product_name: None,
+        installation: None,
+    };
+    reader
+        .expect_read()
+        .returning(move |_| Ok(Some(metadata.clone())));
+    let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+        Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
+            28526,
+            "喫茶ステラと死神の蝶".into(),
+        )])),
+        Arc::new(reader),
+    );
+    let (result, _) = extractor.diagnose(WorkCandidate::new(target.clone(), CandidateKind::Exe));
+    match result {
+        WorkCandidateOrResolvedWork::Resolved(work) => {
+            assert_eq!(work.egs_id, Some(28526));
+            assert_eq!(work.candidate.path, target);
+        }
+        _ => panic!("作品名と起動先が特定されていません"),
+    }
+}
+
+#[test]
+fn diagnose_曖昧な候補と起動先が未確定の結果を保持する() {
     for (link, folder, product, names, expected, multiple) in [
         (
             "同名の作品",
@@ -82,13 +117,20 @@ fn diagnose_同名や根拠の不一致でも最上位を選び起動先が未�
                 )
             };
             let (result, _) = extractor.diagnose(candidate);
-            let work = match result {
-                WorkCandidateOrResolvedWork::Resolved(work) => work,
-                WorkCandidateOrResolvedWork::Recognized(work) => work.into_importable(),
+            match result {
+                WorkCandidateOrResolvedWork::Resolved(work) => {
+                    assert_eq!(work.egs_id, Some(expected));
+                    assert!(!multiple);
+                }
+                WorkCandidateOrResolvedWork::Recognized(work) => {
+                    assert_eq!(
+                        work.catalog_candidates.first().map(|(id, _)| *id),
+                        Some(expected)
+                    );
+                    assert_eq!(work.launch_candidate.is_none(), multiple);
+                }
                 _ => panic!("本体を認識できていません"),
-            };
-            assert_eq!(work.egs_id, Some(expected));
-            assert_eq!(work.candidate.kind == CandidateKind::Folder, multiple);
+            }
         }
     }
 }
@@ -405,48 +447,50 @@ fn diagnose_本体とカタログと起動先を独立して判定する() {
 
 #[test]
 fn diagnose_補助ツールから本体を選び直し消えた本体は登録しない() {
-    for disappears in [false, true] {
-        let root = std::path::PathBuf::from(r"C:\games\星空の物語");
-        let main = root.join("Main.exe");
-        let helper = root.join("UnityCrashHandler64.exe");
-        let installation = GameInstallation {
-            root,
-            evidence: "Unity".into(),
-            launch_candidates: vec![main.clone()],
-        };
-        let mut reader = MockLaunchMetadataReader::new();
-        reader.expect_read().returning(move |candidate| {
-            if disappears && candidate.path.file_name().unwrap() == "Main.exe" {
-                return Ok(None);
-            }
-            Ok(Some(LaunchMetadata {
-                arguments: String::new(),
-                installed_product_name: None,
-                target: candidate.path.clone(),
-                product_name: "".into(),
-                file_description: "".into(),
-                has_arguments: false,
-                installation: Some(installation.clone()),
-            }))
-        });
-        let extractor = HeuristicMetadataExtractor::with_metadata_reader(
-            Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
-                1,
-                "星空の物語".into(),
-            )])),
-            Arc::new(reader),
-        );
-        let (result, diagnostic) =
-            extractor.diagnose(WorkCandidate::new(helper, CandidateKind::Exe));
-        if disappears {
-            assert!(matches!(result, WorkCandidateOrResolvedWork::Recognized(_)));
-            assert_eq!(diagnostic.reason, "unavailable_launch_target");
-        } else {
-            match result {
-                WorkCandidateOrResolvedWork::Resolved(work) => {
-                    assert_eq!(work.candidate.path, main)
+    for helper_name in ["UnityCrashHandler64.exe", "FileCheck.exe", "DXSETUP.exe"] {
+        for disappears in [false, true] {
+            let root = std::path::PathBuf::from(r"C:\games\星空の物語");
+            let main = root.join("Main.exe");
+            let helper = root.join(helper_name);
+            let installation = GameInstallation {
+                root,
+                evidence: "Unity".into(),
+                launch_candidates: vec![main.clone()],
+            };
+            let mut reader = MockLaunchMetadataReader::new();
+            reader.expect_read().returning(move |candidate| {
+                if disappears && candidate.path.file_name().unwrap() == "Main.exe" {
+                    return Ok(None);
                 }
-                _ => panic!("本体が選ばれていない"),
+                Ok(Some(LaunchMetadata {
+                    arguments: String::new(),
+                    installed_product_name: None,
+                    target: candidate.path.clone(),
+                    product_name: "".into(),
+                    file_description: "".into(),
+                    has_arguments: false,
+                    installation: Some(installation.clone()),
+                }))
+            });
+            let extractor = HeuristicMetadataExtractor::with_metadata_reader(
+                Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
+                    1,
+                    "星空の物語".into(),
+                )])),
+                Arc::new(reader),
+            );
+            let (result, diagnostic) =
+                extractor.diagnose(WorkCandidate::new(helper, CandidateKind::Exe));
+            if disappears {
+                assert!(matches!(result, WorkCandidateOrResolvedWork::Recognized(_)));
+                assert_eq!(diagnostic.reason, "unavailable_launch_target");
+            } else {
+                match result {
+                    WorkCandidateOrResolvedWork::Resolved(work) => {
+                        assert_eq!(work.candidate.path, main)
+                    }
+                    _ => panic!("本体が選ばれていない"),
+                }
             }
         }
     }

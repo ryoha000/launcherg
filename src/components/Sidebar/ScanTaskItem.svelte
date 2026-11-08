@@ -22,18 +22,6 @@
     }
   })
 
-  const statusLabelClass = $derived.by(() => {
-    switch (status) {
-      case 'idle':
-        return 'text-text-tertiary'
-      case 'running':
-        return 'text-accent-accent'
-      case 'done':
-        return 'font-medium text-accent-success'
-      default:
-        throw new Error(`Unknown status: ${status satisfies never}`)
-    }
-  })
 </script>
 
 <div class='py-1'>
@@ -42,7 +30,7 @@
     <div class='min-w-0 flex-1'>
       <div class='flex items-center gap-2'>
         <div class='text-(body text-primary) font-semibold'>{title}</div>
-        <div class={`text-[11px] leading-none ${statusLabelClass}`}>
+        <div class='text-xs text-text-primary font-medium leading-none'>
           {#if status === 'idle'}
             待機中
           {:else if status === 'running'}
