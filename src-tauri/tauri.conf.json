@@ -32,7 +32,7 @@
     "createUpdaterArtifacts": "v1Compatible"
   },
   "productName": "Launcherg",
-  "version": "0.4.0",
+  "version": "0.4.3",
   "identifier": "ryoha.moe",
   "plugins": {
     "deep-link": {

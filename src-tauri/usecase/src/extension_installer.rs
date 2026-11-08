@@ -181,10 +181,44 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
         copy_directory(&source, &destination)?;
         Ok(destination.to_string_lossy().into())
     }
+
+    /// Refresh an existing browser integration after an application update.
+    /// Initial browser registration remains an explicit user action.
+    pub async fn refresh_existing_integration(&self) -> Result<bool, ExtensionInstallerError> {
+        let manifest_path = self.get_package_dir().join("native-messaging-manifest.json");
+        if !manifest_path.is_file() {
+            return Ok(false);
+        }
+
+        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+        let extension_id = manifest["allowed_origins"]
+            .as_array()
+            .and_then(|origins| origins.first())
+            .and_then(|origin| origin.as_str())
+            .and_then(|origin| origin.strip_prefix("chrome-extension://"))
+            .and_then(|origin| origin.strip_suffix('/'))
+            .ok_or_else(|| ExtensionInstallerError::Package("連携設定の拡張IDが不正です".into()))?
+            .to_owned();
+
+        self.write_native_host_manifest(Some(extension_id)).await?;
+        if self.is_dev_extension_available() {
+            self.copy_extension_for_development().await?;
+        }
+        Ok(true)
+    }
     pub async fn setup_native_messaging_host(
         &self,
         extension_id: Option<String>,
     ) -> Result<String, ExtensionInstallerError> {
+        let manifest_path = self.write_native_host_manifest(extension_id).await?;
+        self.register_host(&manifest_path)?;
+        Ok("Chrome / Edge の連携設定が完了しました".into())
+    }
+
+    async fn write_native_host_manifest(
+        &self,
+        extension_id: Option<String>,
+    ) -> Result<PathBuf, ExtensionInstallerError> {
         let info = self.get_extension_manifest_info().await?;
         let extension_id = extension_id.unwrap_or(info.extension_id);
         if extension_id.len() != 32 || !extension_id.bytes().all(|b| (b'a'..=b'p').contains(&b)) {
@@ -215,10 +249,10 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
             "path": executable, "type": "stdio",
             "allowed_origins": [format!("chrome-extension://{extension_id}/")]
         });
-        // Native JSON and per-user registry writes avoid PowerShell and administrator access.
-        fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
-        self.register_host(&manifest_path)?;
-        Ok("Chrome / Edge の連携設定が完了しました".into())
+        let mut temp = tempfile::NamedTempFile::new_in(self.get_package_dir())?;
+        serde_json::to_writer_pretty(temp.as_file_mut(), &manifest)?;
+        temp.persist(&manifest_path).map_err(|e| e.error)?;
+        Ok(manifest_path)
     }
     #[cfg(windows)]
     fn register_host(&self, manifest: &Path) -> Result<(), ExtensionInstallerError> {
@@ -293,14 +327,21 @@ fn stage_native_host(source: &Path, version_dir: &Path) -> Result<PathBuf, io::E
 }
 
 fn copy_directory(source: &Path, destination: &Path) -> Result<(), ExtensionInstallerError> {
-    for entry in walkdir::WalkDir::new(source) {
-        let entry = entry.map_err(|e| ExtensionInstallerError::Package(e.to_string()))?;
+    // Publish the manifest last, so the browser never reloads a partial update.
+    let mut entries = walkdir::WalkDir::new(source).into_iter().collect::<Result<Vec<_>, _>>()
+        .map_err(|e| ExtensionInstallerError::Package(e.to_string()))?;
+    entries.sort_by_key(|entry| entry.path() == source.join("manifest.json"));
+    for entry in entries {
         let relative = entry.path().strip_prefix(source).unwrap();
         let target = destination.join(relative);
         if entry.file_type().is_dir() {
             fs::create_dir_all(&target)?;
         } else if entry.file_type().is_file() {
-            fs::copy(entry.path(), &target)?;
+            if !target.is_file() || fs::read(entry.path())? != fs::read(&target)? {
+                let mut temp = tempfile::NamedTempFile::new_in(target.parent().unwrap())?;
+                io::copy(&mut fs::File::open(entry.path())?, temp.as_file_mut())?;
+                temp.persist(&target).map_err(|e| e.error)?;
+            }
         }
     }
     Ok(())

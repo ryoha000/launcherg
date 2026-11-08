@@ -9,6 +9,24 @@ const SYNC_KEY = 'store_sync_results'
 const CLIENT_KEY = 'integration_client_id'
 const ALARM = 'integration_activity'
 
+/** Reload an updated unpacked extension after active downloads have finished. */
+export async function reloadUpdatedExtension(): Promise<void> {
+  try {
+    const response = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })
+    if (!response.ok)
+      return
+    const manifest: { version?: string } = await response.json()
+    if (!manifest.version || manifest.version === chrome.runtime.getManifest().version)
+      return
+    if (Object.values(await readAllDownloadIntents()).some(entry => !entry.lastError))
+      return
+    chrome.runtime.reload()
+  }
+  catch (error) {
+    log.warn('拡張機能の更新確認に失敗しました', String(error))
+  }
+}
+
 function dangerReason(danger: string | undefined): string | undefined {
   // Accept newer Chromium values even when the installed Chrome types predate them.
   switch (danger) {
@@ -197,8 +215,10 @@ export function setupInstallationActivity(hostName: string, retry: (manual?: boo
     }
   }
   const onAlarm = (alarm: chrome.alarms.Alarm) => {
-    if (alarm.name === ALARM)
+    if (alarm.name === ALARM) {
       void tick()
+      void reloadUpdatedExtension()
+    }
   }
   chrome.alarms.create(ALARM, { periodInMinutes: 1 })
   chrome.alarms.onAlarm.addListener(onAlarm)

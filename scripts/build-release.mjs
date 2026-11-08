@@ -1,6 +1,12 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { repairTauriCssCache } from './repair-tauri-css-cache.mjs'
+
+const targetDir = process.env.CARGO_TARGET_DIR || path.resolve('src-tauri/target')
+const repaired = repairTauriCssCache(targetDir)
+if (repaired)
+  console.log(`Removed ${repaired} incomplete Tauri CSS cache file(s).`)
 
 const args = ['node_modules/@tauri-apps/cli/tauri.js', 'build']
 if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {

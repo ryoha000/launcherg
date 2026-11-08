@@ -77,3 +77,34 @@ fn stage_native_host_同じビルドを再利用し異なるビルドは既存�
     assert_eq!(fs::read(first).unwrap(), b"first build");
     assert_eq!(fs::read(second).unwrap(), b"second build");
 }
+
+#[tokio::test]
+async fn refresh_existing_integration_設定済みの連携だけを更新する() {
+    let temp = tempfile::tempdir().unwrap();
+    let resources = temp.path().join("resources");
+    let source = resources.join("integrations/browser-extension");
+    let data = temp.path().join("data");
+    fs::create_dir_all(source.join("background")).unwrap();
+    fs::write(source.join("manifest.json"), include_str!("../../../browser-extension/manifest.json")).unwrap();
+    fs::write(source.join("background/background.js"), b"new extension").unwrap();
+    fs::write(resources.join("integrations/native-messaging-host.exe"), b"new host").unwrap();
+    let installer = ExtensionInstallerUseCase::new(Arc::new(Config { resources, data }));
+
+    assert!(!installer.refresh_existing_integration().await.unwrap());
+    assert!(!installer.get_package_dir().exists());
+
+    let extension_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let installed = installer.get_dev_extension_path();
+    fs::create_dir_all(installed.join("background")).unwrap();
+    fs::write(installed.join("manifest.json"), b"old manifest").unwrap();
+    fs::write(installed.join("background/background.js"), b"old extension").unwrap();
+    let host_manifest = installer.get_package_dir().join("native-messaging-manifest.json");
+    fs::write(&host_manifest, format!(r#"{{"allowed_origins":["chrome-extension://{extension_id}/"]}}"#)).unwrap();
+
+    assert!(installer.refresh_existing_integration().await.unwrap());
+    assert_eq!(fs::read(installed.join("background/background.js")).unwrap(), b"new extension");
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&host_manifest).unwrap()).unwrap();
+    assert_eq!(manifest["allowed_origins"][0], format!("chrome-extension://{extension_id}/"));
+    assert_eq!(fs::read(manifest["path"].as_str().unwrap()).unwrap(), b"new host");
+    assert!(installer.refresh_existing_integration().await.unwrap());
+}

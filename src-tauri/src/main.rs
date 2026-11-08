@@ -75,6 +75,18 @@ fn main() {
                 std::fs::remove_dir_all(src_dir).unwrap();
             }
 
+            // Release packages carry the matching integration files; development
+            // builds may intentionally use independently built resources.
+            #[cfg(not(debug_assertions))]
+            {
+                let installer = usecase::extension_installer::ExtensionInstallerUseCase::new(
+                    Arc::new(app.handle().clone()),
+                );
+                if let Err(err) = block_on(installer.refresh_existing_integration()) {
+                    log::error!("failed to refresh browser integration: {err}");
+                }
+            }
+
             let db = block_on(Db::new(&app.handle()));
             let modules = Arc::new(block_on(Modules::new(db, &app.handle())));
             app.manage(modules.clone());

@@ -1,7 +1,7 @@
 import type { DownloadIntentEntry } from '@launcherg/shared'
 import type { NativeResponseTs } from '@launcherg/shared/typeshare/native-messaging'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { collectActivity, recordInstallationReady, setupInstallationActivity } from './installationActivity'
+import { collectActivity, recordInstallationReady, reloadUpdatedExtension, setupInstallationActivity } from './installationActivity'
 
 let storage: Record<string, unknown>
 let receive: (response: NativeResponseTs) => void
@@ -33,11 +33,27 @@ beforeEach(() => {
   storage = { integration_client_id: 'client', download_intents: { RJ1: entry } }
   port = { postMessage: vi.fn(), disconnect: vi.fn(), onMessage: { addListener: vi.fn(fn => receive = fn) }, onDisconnect: { addListener: vi.fn(fn => disconnect = fn) } }
   vi.stubGlobal('chrome', {
-    runtime: { connectNative: vi.fn(() => port), getManifest: () => ({ version: '1' }) },
+    runtime: { connectNative: vi.fn(() => port), getManifest: () => ({ version: '1' }), getURL: (path: string) => `chrome-extension://test/${path}`, reload: vi.fn() },
     storage: { local: { get: vi.fn(async () => structuredClone(storage)), set: vi.fn(async value => Object.assign(storage, structuredClone(value))) } },
     downloads: { search: vi.fn(async ({ id }) => [download(id)]) },
     alarms: { create: vi.fn(), onAlarm: { addListener: vi.fn(), removeListener: vi.fn() } },
   })
+})
+
+it('更新された拡張機能をダウンロード完了後に自動で読み直す', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '2' }) })))
+  await reloadUpdatedExtension()
+  expect(chrome.runtime.reload).not.toHaveBeenCalled()
+  storage.download_intents = { RJ1: { ...entry, lastError: '失敗して停止中' } }
+  await reloadUpdatedExtension()
+  expect(chrome.runtime.reload).toHaveBeenCalledTimes(1)
+})
+
+it('バージョンが同じときは拡張機能を読み直さない', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '1' }) })))
+  storage.download_intents = {}
+  await reloadUpdatedExtension()
+  expect(chrome.runtime.reload).not.toHaveBeenCalled()
 })
 afterEach(() => {
   vi.useRealTimers()
