@@ -17,6 +17,24 @@ mod embedded {
     embed_migrations!("./src/migrations");
 }
 
+// V6 was distributed with both LF and CRLF line endings. Choose the identical
+// SQL representation that was recorded when this particular database applied it.
+fn migration_runner(v6_checksum: Option<&str>) -> refinery::Runner {
+    let runner = embedded::migrations::runner();
+    let mut migrations = runner.get_migrations().clone();
+    if let Some(migration) = migrations.iter_mut().find(|m| m.version() == 6) {
+        if let (Some(checksum), Some(sql)) = (v6_checksum, migration.sql()) {
+            let crlf_sql = sql.replace("\r\n", "\n").replace('\n', "\r\n");
+            let alternate = refinery::Migration::unapplied(&migration.to_string(), &crlf_sql)
+                .expect("embedded V6 migration has an invalid name");
+            if alternate.checksum().to_string() == checksum {
+                *migration = alternate;
+            }
+        }
+    }
+    refinery::Runner::new(&migrations)
+}
+
 impl Db {
     pub async fn new(_handle: &AppHandle) -> Db {
         let db_filename = DirsSavePathResolver::default().db_file_path();
@@ -55,9 +73,25 @@ impl Db {
             .map_err(|err| format!("{}\nfile: {}", err.to_string(), db_filename))
             .unwrap();
 
+        // A new database has no history table until Refinery creates it.
+        let has_history: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'refinery_schema_history')",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("failed to inspect migration history");
+        let v6_checksum: Option<String> = if has_history {
+            sqlx::query_scalar("SELECT checksum FROM refinery_schema_history WHERE version = 6 AND name = 'remove_remote_share_settings'")
+                .fetch_optional(&pool)
+                .await
+                .expect("failed to read V6 migration history")
+        } else {
+            None
+        };
+
         // migrate
         let mut conf = Config::new(ConfigDbType::Sqlite).set_db_path(&db_filename);
-        embedded::migrations::runner()
+        migration_runner(v6_checksum.as_deref())
             .set_abort_divergent(false)
             .run(&mut conf)
             .unwrap();
@@ -71,3 +105,7 @@ impl Db {
         self.0.clone()
     }
 }
+
+#[cfg(test)]
+#[path = "tests/migration_line_endings_test.rs"]
+mod migration_line_endings_test;
