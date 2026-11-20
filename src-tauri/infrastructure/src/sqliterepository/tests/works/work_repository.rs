@@ -50,6 +50,52 @@ async fn insert_local_source_他作品への移動を拒否し削除時に追従
 }
 
 #[tokio::test]
+async fn find_registration_candidates_ストア情報と旧形式の起動先を識別する() {
+    let db = TestDatabase::new().await.unwrap();
+    let repos = db.sqlite_repository();
+    let mut work = repos.work();
+    for (title, egs_id, store, local) in [
+        ("購入済み", 1, true, false),
+        ("インストール済み", 1, false, true),
+        ("別カタログ", 2, false, false),
+    ] {
+        let id = work.upsert(&NewWork::new(title.into())).await.unwrap();
+        work.upsert_erogamescape_map(id.clone(), egs_id)
+            .await
+            .unwrap();
+        if store {
+            repos
+                .dmm_work()
+                .upsert(&NewDmmWork::new(
+                    "store-id".into(),
+                    "digital".into(),
+                    "pcgame".into(),
+                    id.clone(),
+                ))
+                .await
+                .unwrap();
+        }
+        if local {
+            work.update_install_by_work_id(id, Local::now(), "C:/Games/game.exe".into())
+                .await
+                .unwrap();
+        }
+    }
+
+    let candidates = work.find_registration_candidates(1).await.unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates.iter().any(|candidate| {
+        candidate.has_store && !candidate.has_local && candidate.install_path.is_none()
+    }));
+    assert!(candidates.iter().any(|candidate| {
+        !candidate.has_store
+            && candidate.has_local
+            && candidate.local_source.is_none()
+            && candidate.install_path.as_deref() == Some("C:/Games/game.exe")
+    }));
+}
+
+#[tokio::test]
 async fn update_title_指定作品だけ変更する() {
     let db = TestDatabase::new().await.unwrap();
     let mut repo = db.sqlite_repository().work();

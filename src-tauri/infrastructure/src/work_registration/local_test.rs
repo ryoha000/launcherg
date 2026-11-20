@@ -277,3 +277,97 @@ async fn register_同じ作品情報を使う複数本体があってもスト�
         assert_eq!(titles, vec!["ストア作品", "本体1", "本体2"]);
     }
 }
+
+#[tokio::test]
+async fn register_登録順と同時実行によらず購入情報と起動先が一件にまとまる() {
+    let title = "西園家のかくしゴト - The Secret Revealed by the Lens -";
+    let store_keys = [
+        UniqueWorkKey::Dmm {
+            store_id: "clear_0050".into(),
+            category: "digital".into(),
+            subcategory: "pcgame".into(),
+        },
+        UniqueWorkKey::Dlsite {
+            store_id: "VJ000001".into(),
+            category: "pro".into(),
+        },
+    ];
+    for key in store_keys {
+        for order in ["store_first", "local_first", "concurrent"] {
+            // Arrange
+            let db = TestDatabase::new().await.unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let game = dir.path().join("西園家のかくしゴト");
+            std::fs::create_dir(&game).unwrap();
+            let link = game.join("game.lnk");
+            std::fs::write(&link, b"fixture").unwrap();
+            let service = WorkRegistrationServiceImpl::new(
+                Arc::new(SqliteRepositoryManager::new(Arc::new(db.pool.clone()))),
+                Arc::new(TestPaths(dir.path().to_string_lossy().into_owned())),
+                Arc::new(Windows::new()),
+            );
+            let local = request(
+                game.to_str().unwrap(),
+                title,
+                Some(41030),
+                Some(RegisterWorkPath::Lnk {
+                    lnk_path: link.to_string_lossy().into_owned(),
+                }),
+            );
+            let store = WorkRegistrationRequest {
+                keys: vec![key.clone(), UniqueWorkKey::ErogamescapeId(41030)],
+                insert: request("unused", title, None, None).insert,
+            };
+
+            // Act
+            let add_store = || service.register(vec![store.clone()]);
+            let add_local = || service.register_local(vec![local.clone()]);
+            let (store_result, local_result) = match order {
+                "store_first" => (add_store().await, add_local().await),
+                "local_first" => {
+                    let local_result = add_local().await;
+                    (add_store().await, local_result)
+                }
+                _ => tokio::join!(add_store(), add_local()),
+            };
+            let store_result = store_result.unwrap();
+            let local_result = local_result.unwrap();
+
+            // Assert
+            let id = &local_result[0].work_id;
+            assert_eq!(&store_result[0].work_id, id, "{order}");
+            assert_ne!(store_result[0].is_new_work, local_result[0].is_new_work);
+            for result in [add_store().await.unwrap(), add_local().await.unwrap()] {
+                assert_eq!(&result[0].work_id, id);
+                assert!(!result[0].is_new_work);
+            }
+            let details = db
+                .sqlite_repository()
+                .work()
+                .find_details_by_work_id(id.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(details.dmm.is_some() || details.dlsite.is_some());
+            assert_eq!(details.original_path.as_deref(), link.to_str());
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM works")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+            assert_eq!(count, 1);
+
+            let other = dir.path().join("別の保存先").join("西園家のかくしゴト");
+            let second_local = service
+                .register_local(vec![request(
+                    other.to_str().unwrap(),
+                    title,
+                    Some(41030),
+                    None,
+                )])
+                .await
+                .unwrap();
+            assert!(second_local[0].is_new_work);
+            assert_ne!(&second_local[0].work_id, id);
+        }
+    }
+}

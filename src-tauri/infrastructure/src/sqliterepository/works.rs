@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use domain::repository::work_lnk::{NewWorkLnk, WorkLnk as DomainWorkLnk, WorkLnkRepository};
 use domain::work_link_pending_exe::WorkLinkPendingExeRepository;
 use domain::{
-    repository::works::{DlsiteWorkRepository, DmmWorkRepository, WorkRepository},
+    repository::works::{
+        DlsiteWorkRepository, DmmWorkRepository, WorkRegistrationCandidate, WorkRepository,
+    },
     works::{
         DlsiteWork, DmmWork, NewDlsiteWork, NewDmmWork, NewWork, NewWorkLike, Work, WorkDetails,
         WorkLike,
@@ -94,6 +96,17 @@ impl WorkRepository for RepositoryImpl<Work> {
                 },
             )
             .collect())
+    }
+
+    async fn find_registration_candidates(
+        &mut self,
+        erogamescape_id: i32,
+    ) -> anyhow::Result<Vec<WorkRegistrationCandidate>> {
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move { registration_candidates(conn, erogamescape_id).await })
+            })
+            .await
     }
     async fn upsert(&mut self, new_work: &NewWork) -> anyhow::Result<StrId<Work>> {
         let title = new_work.title.clone();
@@ -518,6 +531,34 @@ impl WorkRepository for RepositoryImpl<Work> {
             .await?;
         Ok(())
     }
+}
+
+pub(super) async fn registration_candidates(
+    conn: &mut sqlx::SqliteConnection,
+    erogamescape_id: i32,
+) -> anyhow::Result<Vec<WorkRegistrationCandidate>> {
+    let rows = sqlx::query_as::<_, (String, String, bool, bool, Option<String>, Option<String>)>(
+        "SELECT work_id, title, has_store, has_local, local_source, install_path
+         FROM work_registration_candidates WHERE erogamescape_id = ?",
+    )
+    .bind(erogamescape_id)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, title, has_store, has_local, local_source, install_path)| {
+                WorkRegistrationCandidate {
+                    work_id: StrId::new(id),
+                    title,
+                    has_store,
+                    has_local,
+                    local_source,
+                    install_path,
+                }
+            },
+        )
+        .collect())
 }
 
 impl DmmWorkRepository for RepositoryImpl<domain::works::DmmWork> {

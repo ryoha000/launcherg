@@ -136,6 +136,16 @@ impl crate::repository::works::WorkRepository for TestRepositories {
     ) -> anyhow::Result<Vec<crate::repository::works::LocalWorkRegistration>> {
         self.work.lock().await.list_local_registrations().await
     }
+    async fn find_registration_candidates(
+        &mut self,
+        erogamescape_id: i32,
+    ) -> anyhow::Result<Vec<crate::repository::works::WorkRegistrationCandidate>> {
+        self.work
+            .lock()
+            .await
+            .find_registration_candidates(erogamescape_id)
+            .await
+    }
     async fn upsert(
         &mut self,
         new_work: &crate::works::NewWork,

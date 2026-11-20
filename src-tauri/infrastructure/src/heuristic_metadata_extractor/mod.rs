@@ -16,6 +16,7 @@ use std::{
 mod installation;
 mod installed_products;
 mod launch_metadata;
+pub(crate) use launch_metadata::version_strings;
 
 /// 読み取り専用の比較実験に使う設定。本番はすべて false。
 #[derive(Clone, Copy, Default)]

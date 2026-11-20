@@ -147,7 +147,7 @@ pub(super) fn is_pe_executable(path: &Path) -> anyhow::Result<bool> {
     Ok(flags & 0x0002 != 0 && flags & 0x2000 == 0) // executable image, not DLL
 }
 
-pub(super) fn version_strings(path: &Path) -> anyhow::Result<(String, String)> {
+pub(crate) fn version_strings(path: &Path) -> anyhow::Result<(String, String)> {
     // API が返すポインタは data の生存中のみ使用。長さと領域内を毎回検証する。
     unsafe {
         let path = wide(&path.to_string_lossy());

@@ -25,6 +25,7 @@ use domain::windows::WindowsExt;
 mod local;
 #[cfg(test)]
 mod local_test;
+pub(crate) mod matching;
 
 pub struct WorkRegistrationServiceImpl<M, R, W>
 where
@@ -89,135 +90,6 @@ where
         let resolver = self.resolver.clone();
         let windows = self.windows.clone();
 
-        // 事前フェッチ（N+1回避）
-        let (egs_to_work, dmm_to_work, dlsite_to_work, egs_to_agc) = {
-            let mut egs_ids = Vec::new();
-            let mut dmm_keys = Vec::new();
-            let mut dlsite_keys = Vec::new();
-
-            for req in requests.iter() {
-                for key in req.keys.iter() {
-                    match key {
-                        UniqueWorkKey::ErogamescapeId(id) => {
-                            egs_ids.push(*id);
-                        }
-                        UniqueWorkKey::Dmm {
-                            store_id,
-                            category,
-                            subcategory,
-                        } => {
-                            dmm_keys.push((
-                                store_id.clone(),
-                                category.clone(),
-                                subcategory.clone(),
-                            ));
-                        }
-                        UniqueWorkKey::Dlsite { store_id, category } => {
-                            dlsite_keys.push((store_id.clone(), category.clone()));
-                        }
-                    }
-                }
-            }
-
-            // EGS ID の重複を除去
-            egs_ids.sort();
-            egs_ids.dedup();
-
-            // バッチ取得
-            let (egs_map, dmm_map, dlsite_map, agc_map) = self
-                .manager
-                .run(|repos| {
-                    let egs_ids = egs_ids.clone();
-                    let dmm_keys = dmm_keys.clone();
-                    let dlsite_keys = dlsite_keys.clone();
-                    Box::pin(async move {
-                        // EGS → Work ID
-                        let mut egs_to_work: HashMap<i32, domain::StrId<domain::works::Work>> =
-                            HashMap::new();
-                        if !egs_ids.is_empty() {
-                            let pairs = repos
-                                .work()
-                                .find_work_ids_by_erogamescape_ids(&egs_ids)
-                                .await?;
-                            let mut ambiguous = std::collections::HashSet::new();
-                            for (egs, wid) in pairs {
-                                if egs_to_work.insert(egs, wid).is_some() {
-                                    ambiguous.insert(egs);
-                                }
-                            }
-                            // 複数の本体が同じ作品情報に紐付いている場合、IDだけで統合先を決めない。
-                            egs_to_work.retain(|egs, _| !ambiguous.contains(egs));
-                        }
-
-                        // DMM → Work ID（subcategory を含む）
-                        let mut dmm_to_work: HashMap<
-                            (String, String, String),
-                            domain::StrId<domain::works::Work>,
-                        > = HashMap::new();
-                        for key in dmm_keys.iter() {
-                            if let Some(dmm) = repos
-                                .dmm_work()
-                                .find_by_store_key(&key.0, &key.1, &key.2)
-                                .await?
-                            {
-                                dmm_to_work.insert(key.clone(), dmm.work_id.clone());
-                            }
-                        }
-
-                        // DLSITE → Work ID
-                        let mut dlsite_to_work: HashMap<
-                            (String, String),
-                            domain::StrId<domain::works::Work>,
-                        > = HashMap::new();
-                        for key in dlsite_keys.iter() {
-                            if let Some(dlsite) = repos
-                                .dlsite_work()
-                                .find_by_store_key(&key.0, &key.1)
-                                .await?
-                            {
-                                dlsite_to_work.insert(key.clone(), dlsite.work_id.clone());
-                            }
-                        }
-
-                        // EGS → AllGameCache（サムネ用）
-                        let mut egs_to_agc: HashMap<
-                            i32,
-                            domain::all_game_cache::AllGameCacheOneWithThumbnailUrl,
-                        > = HashMap::new();
-                        if !egs_ids.is_empty() {
-                            let list = repos.all_game_cache().get_by_ids(egs_ids).await?;
-                            for gc in list.into_iter() {
-                                egs_to_agc.insert(gc.id, gc);
-                            }
-                        }
-
-                        Ok::<
-                            (
-                                HashMap<i32, domain::StrId<domain::works::Work>>,
-                                HashMap<
-                                    (String, String, String),
-                                    domain::StrId<domain::works::Work>,
-                                >,
-                                HashMap<(String, String), domain::StrId<domain::works::Work>>,
-                                HashMap<
-                                    i32,
-                                    domain::all_game_cache::AllGameCacheOneWithThumbnailUrl,
-                                >,
-                            ),
-                            anyhow::Error,
-                        >((
-                            egs_to_work,
-                            dmm_to_work,
-                            dlsite_to_work,
-                            egs_to_agc,
-                        ))
-                    })
-                })
-                .await?;
-
-            (egs_map, dmm_map, dlsite_map, agc_map)
-        };
-
         // 単一トランザクションで処理
         let results = self
             .manager
@@ -225,38 +97,51 @@ where
                 let resolver = resolver.clone();
                 let windows = windows.clone();
                 let requests = requests.clone();
-                let egs_to_work = egs_to_work.clone();
-                let dmm_to_work = dmm_to_work.clone();
-                let dlsite_to_work = dlsite_to_work.clone();
-                let egs_to_agc = egs_to_agc.clone();
                 Box::pin(async move {
+                    let mut egs_ids = requests
+                        .iter()
+                        .flat_map(|req| &req.keys)
+                        .filter_map(|key| match key {
+                            UniqueWorkKey::ErogamescapeId(id) => Some(*id),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    egs_ids.sort_unstable();
+                    egs_ids.dedup();
+                    let mut egs_to_agc = HashMap::new();
+                    if !egs_ids.is_empty() {
+                        for game in repos.all_game_cache().get_by_ids(egs_ids).await? {
+                            egs_to_agc.insert(game.id, game);
+                        }
+                    }
                     let mut results = Vec::new();
                     let mut exe_reqs: Vec<CreateShortcutRequest> = Vec::new();
                     let mut to_insert_lnk: Vec<(domain::StrId<domain::works::Work>, String)> =
                         Vec::new();
 
                     for req in requests.iter() {
-                        // 既存 Work ID を取得（keys の順番で最初にヒットしたものを採用）
-                        let mut existing_work_id = None;
-                        for key in req.keys.iter() {
-                            let found = match key {
-                                UniqueWorkKey::ErogamescapeId(id) => egs_to_work.get(id).cloned(),
-                                UniqueWorkKey::Dmm {
-                                    store_id,
-                                    category,
-                                    subcategory,
-                                } => dmm_to_work
-                                    .get(&(store_id.clone(), category.clone(), subcategory.clone()))
-                                    .cloned(),
-                                UniqueWorkKey::Dlsite { store_id, category } => dlsite_to_work
-                                    .get(&(store_id.clone(), category.clone()))
-                                    .cloned(),
+                        // 識別子の照合は書き込みと同じトランザクションで行う。
+                        let mut store_owners = Vec::with_capacity(req.keys.len());
+                        for key in &req.keys {
+                            let owner = match key {
+                                UniqueWorkKey::Dmm { store_id, .. } => repos
+                                    .dmm_work()
+                                    .find_by_store_id(store_id)
+                                    .await?
+                                    .map(|work| work.work_id),
+                                UniqueWorkKey::Dlsite { store_id, .. } => repos
+                                    .dlsite_work()
+                                    .find_by_store_id(store_id)
+                                    .await?
+                                    .map(|work| work.work_id),
+                                UniqueWorkKey::ErogamescapeId(_) => None,
                             };
-                            if found.is_some() {
-                                existing_work_id = found;
-                                break;
-                            }
+                            store_owners.push(owner);
                         }
+                        let existing_work_id = match store_owners.iter().flatten().next() {
+                            Some(owner) => Some(owner.clone()),
+                            None => matching::find_catalog_match(&repos, req).await?,
+                        };
 
                         // 新規 Work かどうかを判定（work_id 計算前に）
                         let is_new_work = existing_work_id.is_none();
@@ -274,7 +159,10 @@ where
 
                         // 全 keys を順に処理してマッピングを挿入（非破壊）
                         let mut resolved_keys = Vec::new();
-                        for key in req.keys.iter() {
+                        for (key, owner) in req.keys.iter().zip(store_owners) {
+                            if owner.is_some_and(|id| id != work_id) {
+                                continue;
+                            }
                             match key {
                                 UniqueWorkKey::ErogamescapeId(id) => {
                                     // EGS は常時追加（他Workに影響なし）
@@ -289,21 +177,6 @@ where
                                     category,
                                     subcategory,
                                 } => {
-                                    // DMM: 事前に find_by_store_id で他Work割当をチェック
-                                    let existing = dmm_to_work
-                                        .get(&(
-                                            store_id.clone(),
-                                            category.clone(),
-                                            subcategory.clone(),
-                                        ))
-                                        .cloned();
-                                    if let Some(existing_dmm) = existing {
-                                        // 既に他Workに割当済みならスキップ
-                                        if existing_dmm != work_id {
-                                            continue;
-                                        }
-                                    }
-                                    // 未割当 or 同一Workなら upsert
                                     let _ = repos
                                         .dmm_work()
                                         .upsert(&domain::works::NewDmmWork::new(
@@ -316,17 +189,6 @@ where
                                     resolved_keys.push(key.clone());
                                 }
                                 UniqueWorkKey::Dlsite { store_id, category } => {
-                                    // DLsite: 事前に find_by_store_id で他Work割当をチェック
-                                    let existing = dlsite_to_work
-                                        .get(&(store_id.clone(), category.clone()))
-                                        .cloned();
-                                    if let Some(existing_dlsite) = existing {
-                                        // 既に他Workに割当済みならスキップ
-                                        if existing_dlsite != work_id {
-                                            continue;
-                                        }
-                                    }
-                                    // 未割当 or 同一Workなら upsert
                                     let _ = repos
                                         .dlsite_work()
                                         .upsert(&domain::works::NewDlsiteWork::new(

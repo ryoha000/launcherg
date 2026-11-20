@@ -5,6 +5,7 @@ pub mod erogamescape;
 pub mod explored_cache;
 pub mod models;
 pub mod native_host_log;
+mod registration_repair;
 pub mod save_image_queue;
 pub mod sqliterepository;
 pub mod work_download_path;

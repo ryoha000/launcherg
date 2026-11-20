@@ -18,6 +18,7 @@ mod app_settings_test;
 mod explored_cache_test;
 mod native_host_log_test;
 mod redundant_dmm_pack_migration_test;
+mod registration_repair_test;
 mod save_image_queue_test;
 mod shared_catalog_migration_test;
 mod work_lnk_test;

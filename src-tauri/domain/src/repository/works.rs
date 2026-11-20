@@ -13,6 +13,16 @@ pub struct LocalWorkRegistration {
     pub path: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct WorkRegistrationCandidate {
+    pub work_id: StrId<Work>,
+    pub title: String,
+    pub has_store: bool,
+    pub has_local: bool,
+    pub local_source: Option<String>,
+    pub install_path: Option<String>,
+}
+
 #[trait_variant::make(Send)]
 #[mockall::automock]
 pub trait WorkRepository {
@@ -20,6 +30,10 @@ pub trait WorkRepository {
     async fn insert_local_source(&mut self, work_id: StrId<Work>, source: &str) -> Result<()>;
     async fn update_title(&mut self, work_id: StrId<Work>, title: &str) -> Result<()>;
     async fn list_local_registrations(&mut self) -> Result<Vec<LocalWorkRegistration>>;
+    async fn find_registration_candidates(
+        &mut self,
+        erogamescape_id: i32,
+    ) -> Result<Vec<WorkRegistrationCandidate>>;
     async fn upsert(&mut self, new_work: &NewWork) -> Result<StrId<Work>>;
     async fn find_by_title(&mut self, title: &str) -> Result<Option<Work>>;
     async fn list_all_details(&mut self) -> Result<Vec<WorkDetails>>;

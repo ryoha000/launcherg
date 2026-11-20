@@ -96,6 +96,11 @@ impl Db {
             .run(&mut conf)
             .unwrap();
 
+        let data_root = Path::new(&db_filename).parent().unwrap_or(Path::new("."));
+        if let Err(error) = super::registration_repair::repair(&pool, data_root).await {
+            log::error!("作品登録の修復を次回起動時に再試行します: {error:#}");
+        }
+
         log::info!("finish setup database. file: {:?}", db_filename);
 
         Db(Arc::new(pool))

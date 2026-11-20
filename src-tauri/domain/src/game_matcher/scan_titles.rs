@@ -10,6 +10,47 @@ fn key(value: &str) -> String {
         .collect()
 }
 
+fn explicit_subtitle(value: &str) -> Option<(&str, &str)> {
+    value
+        .split_once(['～', '〜', '―', '—', '/'])
+        .or_else(|| value.split_once(" -"))
+}
+
+fn is_edition_subtitle(subtitle: &str) -> bool {
+    let subtitle = subtitle.to_lowercase();
+    [
+        "edition",
+        "完全版",
+        "普及版",
+        "リマスター",
+        "remaster",
+        "リメイク",
+    ]
+    .iter()
+    .any(|word| subtitle.contains(word))
+}
+
+/// 正式名の一致を優先し、明示的な副題の省略も同一候補として扱う。
+pub fn registration_title_score(left: &str, right: &str) -> u8 {
+    let left_key = key(left);
+    let right_key = key(right);
+    if left_key.is_empty() || right_key.is_empty() {
+        return 0;
+    }
+    if left_key == right_key {
+        return 2;
+    }
+    let matches_main = |full_title: &str, other_key: &str| {
+        explicit_subtitle(full_title).is_some_and(|(main, subtitle)| {
+            other_key.chars().count() >= 4
+                && key(main) == other_key
+                && !is_edition_subtitle(subtitle)
+                && subtitle.trim_start().starts_with(|c: char| !c.is_numeric())
+        })
+    };
+    u8::from(matches_main(left, &right_key) || matches_main(right, &left_key))
+}
+
 /// インストール状態・配布媒体だけを分離する。続編番号や未知の付記は残す。
 pub fn split_installation_annotations(value: &str) -> (String, Vec<String>) {
     let mut title = value.trim().to_owned();
@@ -123,23 +164,10 @@ impl ScanTitleIndex {
                 }
             }
             // 明示的な副題だけを省略可能とする。同じ主題の別作品も全件保持。
-            if let Some((main, subtitle)) = game
-                .gamename
-                .split_once(['～', '〜', '―', '—', '/'])
-                .or_else(|| game.gamename.split_once(" -"))
-            {
+            if let Some((main, subtitle)) = explicit_subtitle(&game.gamename) {
                 let main = key(main);
                 if main != full && main.chars().count() >= 4 {
-                    let edition = [
-                        "edition",
-                        "完全版",
-                        "普及版",
-                        "リマスター",
-                        "remaster",
-                        "リメイク",
-                    ]
-                    .iter()
-                    .any(|word| subtitle.to_lowercase().contains(word));
+                    let edition = is_edition_subtitle(subtitle);
                     index
                         .entry(main)
                         .or_default()

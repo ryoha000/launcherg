@@ -176,6 +176,16 @@ impl domain::repository::works::WorkRepository for TestRepositories {
     ) -> anyhow::Result<Vec<domain::repository::works::LocalWorkRegistration>> {
         self.work.lock().await.list_local_registrations().await
     }
+    async fn find_registration_candidates(
+        &mut self,
+        erogamescape_id: i32,
+    ) -> anyhow::Result<Vec<domain::repository::works::WorkRegistrationCandidate>> {
+        self.work
+            .lock()
+            .await
+            .find_registration_candidates(erogamescape_id)
+            .await
+    }
     async fn upsert(
         &mut self,
         new_work: &domain::works::NewWork,

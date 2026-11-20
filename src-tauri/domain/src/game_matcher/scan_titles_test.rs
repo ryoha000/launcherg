@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn registration_title_score_副題の省略と続編や版の違いを区別する() {
+    for (local, store, score) in [
+        (
+            "西園家のかくしゴト",
+            "西園家のかくしゴト - The Secret Revealed by the Lens -",
+            1,
+        ),
+        ("Ｇａｍｅ １", "Game 1", 2),
+        ("西園家のかくしゴト DL版", "西園家のかくしゴト", 2),
+        ("西園家のかくしゴト2", "西園家のかくしゴト", 0),
+        ("西園家のかくしゴト", "西園家のかくしゴト - 2", 0),
+        (
+            "西園家のかくしゴト",
+            "西園家のかくしゴト - Complete Edition",
+            0,
+        ),
+    ] {
+        assert_eq!(
+            registration_title_score(local, store),
+            score,
+            "{local} / {store}"
+        );
+    }
+}
+
+#[test]
 fn find_正式名と英語別名とインストール付記を区別する() {
     let catalog = vec![
         AllGameCacheOne::new(1, "星空の物語".into()),

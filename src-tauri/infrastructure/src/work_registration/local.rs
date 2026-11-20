@@ -1,5 +1,6 @@
 use super::*;
 use domain::service::work_registration::LocalWorkRegistrationRequest;
+use matching::{best_match, local_match_score};
 
 impl<M, R, W> WorkRegistrationServiceImpl<M, R, W>
 where
@@ -84,10 +85,36 @@ where
                             });
                             continue;
                         }
-                        let work_id = repos
-                            .work()
-                            .upsert(&domain::works::NewWork::new(req.insert.title.clone()))
-                            .await?;
+                        let mut existing = None;
+                        if let Some(egs_id) = req.egs_id {
+                            let candidates =
+                                repos.work().find_registration_candidates(egs_id).await?;
+                            let launch_path = req.insert.path.as_ref().map(|path| match path {
+                                RegisterWorkPath::Exe { exe_path } => exe_path.as_str(),
+                                RegisterWorkPath::Lnk { lnk_path } => lnk_path.as_str(),
+                            });
+                            existing = best_match(&candidates, |candidate| {
+                                if candidate.has_store && !candidate.has_local {
+                                    local_match_score(
+                                        &candidate.title,
+                                        &[Some(&req.source_path), launch_path],
+                                    )
+                                } else {
+                                    0
+                                }
+                            })
+                            .map(|candidate| candidate.work_id.clone());
+                        }
+                        let is_new_work = existing.is_none();
+                        let work_id = match existing {
+                            Some(id) => id,
+                            None => {
+                                repos
+                                    .work()
+                                    .upsert(&domain::works::NewWork::new(req.insert.title.clone()))
+                                    .await?
+                            }
+                        };
                         repos
                             .work()
                             .insert_local_source(work_id.clone(), &source)
@@ -95,11 +122,12 @@ where
                         let mut resolved_keys = Vec::new();
                         let mut catalog = HashMap::new();
                         if let Some(id) = req.egs_id {
-                            // 紐付け先が同じでも、保存先ごとの登録IDは独立して保持する。
-                            repos
-                                .work()
-                                .upsert_erogamescape_map(work_id.clone(), id)
-                                .await?;
+                            if is_new_work {
+                                repos
+                                    .work()
+                                    .upsert_erogamescape_map(work_id.clone(), id)
+                                    .await?;
+                            }
                             resolved_keys.push(UniqueWorkKey::ErogamescapeId(id));
                             for game in repos.all_game_cache().get_by_ids(vec![id]).await? {
                                 catalog.insert(game.id, game);
@@ -168,7 +196,7 @@ where
                             if let Some(apply) = apply {
                                 if should_apply_image(
                                     apply.strategy.clone(),
-                                    true,
+                                    is_new_work,
                                     Path::new(&dst).exists(),
                                 ) {
                                     if let Some((src, kind)) =
@@ -185,7 +213,7 @@ where
                         results.push(WorkRegistrationResult {
                             resolved_keys,
                             work_id,
-                            is_new_work: true,
+                            is_new_work,
                         });
                     }
                     if !links.is_empty() {
