@@ -2939,6 +2939,7 @@ dependencies = [
  "chrono",
  "derive-new",
  "domain",
+ "encoding_rs",
  "env_logger",
  "fast_image_resize",
  "fs2",

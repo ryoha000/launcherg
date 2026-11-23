@@ -129,6 +129,8 @@ pub struct GameInstallation {
     pub root: PathBuf,
     pub evidence: String,
     pub launch_candidates: Vec<PathBuf>,
+    /// ゲーム設定が宣言するタイトル。名称の照合は他の情報源と同じ経路で行う。
+    pub config_titles: Vec<String>,
 }
 
 /// 本体は確認済みだが、カタログまたは起動先の確認が必要な結果。

@@ -39,6 +39,7 @@ semver = { workspace = true }
 mockall = { workspace = true }
 futures = { workspace = true }
 fs2 = "0.4"
+encoding_rs = "0.8"
 usecase = { path = "../usecase" }
 regex = { workspace = true }
 interprocess = { workspace = true }

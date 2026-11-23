@@ -16,6 +16,7 @@ use std::{
 mod installation;
 mod installed_products;
 mod launch_metadata;
+mod siglus;
 pub(crate) use launch_metadata::version_strings;
 
 /// 読み取り専用の比較実験に使う設定。本番はすべて false。
@@ -295,6 +296,11 @@ impl HeuristicMetadataExtractor {
                 clean_metadata(&metadata.file_description),
             ),
         ];
+        if let Some(install) = &installation {
+            for title in &install.config_titles {
+                sources.push((32, "config_title", title.clone()));
+            }
+        }
         if !helper && metadata.target != original_target {
             sources.push((4, "product_name", clean_metadata(&original_product)));
             sources.push((4, "file_description", clean_metadata(&original_description)));
@@ -488,7 +494,7 @@ impl HeuristicMetadataExtractor {
             } else if !options.single_source && installation.is_none() && sources.count_ones() < 2 {
                 diagnostic.reason = "insufficient_independent_evidence";
             } else if has_arguments && !(self_argument && installation.as_ref().is_some_and(|i| i.launch_candidates.len() == 1) && original_target == metadata.target)
-                && ((sources & (1 | 4 | 8 | 16)).count_ones() < 2 || original_target != metadata.target)
+                && ((sources & (1 | 4 | 8 | 16 | 32)).count_ones() < 2 || original_target != metadata.target)
                 && !(safe_menu_arguments && menu_title_matches && original_target == metadata.target && installation.is_some()) {
                 diagnostic.reason = "unverified_launcher_arguments";
             } else if unavailable_launch {

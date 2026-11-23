@@ -72,7 +72,7 @@ fn inspect_対応するゲームデータと実行可能な本体の組を必要
         for name in case.exes {
             pe(&dir.path().join(name));
         }
-        let result = inspect(&dir.path().join(case.exes[0]));
+        let result = inspect(&dir.path().join(case.exes[0]), "");
         let actual: Vec<_> = result
             .map(|r| {
                 r.launch_candidates
@@ -90,7 +90,33 @@ fn inspect_拡張子だけexeのファイルを本体にしない() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("Fake.exe"), "not an executable").unwrap();
     fs::write(dir.path().join("Fake.pfs"), "data").unwrap();
-    assert!(inspect(&dir.path().join("Fake.exe")).is_none());
+    assert!(inspect(&dir.path().join("Fake.exe"), "").is_none());
+}
+
+#[test]
+fn inspect_siglusのランチャー配下で同じ本体のデータと設定を集める() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = dir.path().join("起動する.exe");
+    pe(&launcher);
+    let data = dir.path().join("renamed/a/b/files");
+    let settings = dir.path().join("options");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir(&settings).unwrap();
+    let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("#GAME_TITLE = \"モザイクの天使\"\r\n");
+    fs::write(settings.join("日本語.INI"), sjis).unwrap();
+    fs::write(data.join("Gameexe.dat"), []).unwrap();
+    fs::write(settings.join("Scene.pck"), []).unwrap();
+    assert!(inspect(&launcher, "SiglusStart").is_none());
+
+    fs::write(data.join("Scene.pck"), []).unwrap();
+    assert!(inspect(&launcher, "別のランチャー").is_none());
+    let install = inspect(&launcher, "SiglusStart").unwrap();
+    assert_eq!(install.config_titles, ["モザイクの天使"]);
+    assert_eq!(install.root, dir.path());
+    assert_eq!(install.launch_candidates, [launcher.clone()]);
+
+    fs::write(settings.join("Gameexe.dat"), []).unwrap();
+    assert!(inspect(&launcher, "SiglusStart").is_none());
 }
 
 #[test]
@@ -126,6 +152,6 @@ fn inspect_補助ツールを候補から外して同じフォルダの本体を
     ] {
         pe(&dir.path().join(name));
     }
-    let result = inspect(&dir.path().join("FileCheck.exe")).unwrap();
+    let result = inspect(&dir.path().join("FileCheck.exe"), "").unwrap();
     assert_eq!(result.launch_candidates, vec![dir.path().join("Game.exe")]);
 }

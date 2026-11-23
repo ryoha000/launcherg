@@ -6,6 +6,84 @@ use domain::{
 };
 
 #[test]
+fn diagnose_iniの作品名をフォルダ名と同じ基準で照合する() {
+    let catalog = [(1, "モザイクの天使"), (2, "星空の物語 ～第一章～")];
+    for (folder, configured, expected, reason) in [
+        (
+            "任意のフォルダ",
+            "モザイクの天使",
+            Some((1, 1.0)),
+            "recognized",
+        ),
+        (
+            "任意のフォルダ",
+            "星空の物語",
+            Some((2, 0.95)),
+            "recognized",
+        ),
+        ("星空の物語", "", Some((2, 0.95)), "recognized"),
+        (
+            "モザイクの天使",
+            "星空の物語 ～第一章～",
+            None,
+            "conflicting_evidence",
+        ),
+        (
+            "任意のフォルダ",
+            "モザイクの天使2",
+            None,
+            "no_full_title_evidence",
+        ),
+    ] {
+        let root = std::path::Path::new(r"C:\games").join(folder);
+        let target = root.join("Start.exe");
+        let metadata = LaunchMetadata {
+            target: target.clone(),
+            product_name: "SiglusStart".into(),
+            file_description: String::new(),
+            has_arguments: false,
+            arguments: String::new(),
+            installed_product_name: None,
+            installation: Some(GameInstallation {
+                root,
+                evidence: "Siglus".into(),
+                launch_candidates: vec![target.clone()],
+                config_titles: if configured.is_empty() {
+                    vec![]
+                } else {
+                    vec![configured.into()]
+                },
+            }),
+        };
+        let mut reader = MockLaunchMetadataReader::new();
+        reader
+            .expect_read()
+            .returning(move |_| Ok(Some(metadata.clone())));
+        let matcher = Matcher::with_default_config(
+            catalog
+                .iter()
+                .map(|(id, title)| AllGameCacheOne::new(*id, (*title).into()))
+                .collect(),
+        );
+        let extractor =
+            HeuristicMetadataExtractor::with_metadata_reader(Arc::new(matcher), Arc::new(reader));
+        let (result, diagnostic) =
+            extractor.diagnose(WorkCandidate::new(target, CandidateKind::Exe));
+        let actual = match result {
+            WorkCandidateOrResolvedWork::Resolved(work) => {
+                work.egs_id.map(|id| (id, work.distance))
+            }
+            _ => None,
+        };
+        assert_eq!(
+            (actual, diagnostic.reason),
+            (expected, reason),
+            "{folder} / {configured}"
+        );
+    }
+}
+
+#[test]
 fn diagnose_パッチ済みフォルダとスタートアップの説明から作品を特定する() {
     let target = std::path::PathBuf::from(
         r"C:\games\喫茶ステラと死神の蝶 DL版データ(修正パッチ1.31適用済み)\startup.exe",
@@ -81,6 +159,7 @@ fn diagnose_曖昧な候補と起動先が未確定の結果を保持する() {
                 installation: Some(GameInstallation {
                     root,
                     evidence: "fixture".into(),
+                    config_titles: Vec::new(),
                     launch_candidates: if multiple {
                         vec![target.clone(), target.with_file_name("Other.exe")]
                     } else {
@@ -169,6 +248,7 @@ fn diagnose_汎用名と媒体注記で別作品を登録せずインストー�
             installation: data.then(|| GameInstallation {
                 root,
                 evidence: "verified data".into(),
+                config_titles: Vec::new(),
                 launch_candidates: vec![target],
             }),
         };
@@ -220,6 +300,7 @@ fn diagnose_本体自身の引数と正式な起動メニューを保全して�
             installation: Some(GameInstallation {
                 root: root.clone(),
                 evidence: "verified data".into(),
+                config_titles: Vec::new(),
                 launch_candidates: vec![if exe == "BootStrap.exe" {
                     root.join("Main.exe")
                 } else {
@@ -401,6 +482,7 @@ fn diagnose_本体とカタログと起動先を独立して判定する() {
             installation: Some(GameInstallation {
                 root,
                 evidence: "verified fixture data".into(),
+                config_titles: Vec::new(),
                 launch_candidates: launches,
             }),
         };
@@ -455,6 +537,7 @@ fn diagnose_補助ツールから本体を選び直し消えた本体は登録�
             let installation = GameInstallation {
                 root,
                 evidence: "Unity".into(),
+                config_titles: Vec::new(),
                 launch_candidates: vec![main.clone()],
             };
             let mut reader = MockLaunchMetadataReader::new();

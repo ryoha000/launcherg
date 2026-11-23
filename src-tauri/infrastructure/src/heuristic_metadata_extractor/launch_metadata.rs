@@ -69,7 +69,7 @@ impl LaunchMetadataReader for WindowsLaunchMetadataReader {
                 .map(|p| p.title.clone())
         });
         Ok(Some(LaunchMetadata {
-            installation: super::installation::inspect(&target),
+            installation: super::installation::inspect(&target, &product_name),
             target,
             product_name,
             file_description,

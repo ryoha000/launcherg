@@ -23,9 +23,13 @@ pub(super) fn is_menu(stem: &str) -> bool {
     .contains(&stem)
 }
 
-/// 一つのディレクトリ内の既知のデータ構成だけを調べる。再帰走査・実行はしない。
-pub(super) fn inspect(target: &Path) -> Option<GameInstallation> {
+pub(super) fn inspect(target: &Path, product_name: &str) -> Option<GameInstallation> {
     let root = target.parent()?;
+    if product_name.eq_ignore_ascii_case("SiglusStart") {
+        if let Some(install) = super::siglus::inspect_package(target, None) {
+            return Some(install);
+        }
+    }
     let entries: Vec<_> = fs::read_dir(root)
         .ok()?
         .take(2049)
@@ -72,6 +76,9 @@ pub(super) fn inspect(target: &Path) -> Option<GameInstallation> {
     } else if all(&["scene.int", "config.int", "bgm.int"]) {
         Some("CatSystem2: scene・config・bgm")
     } else if all(&["gameexe.dat", "scene.pck"]) {
+        if let Some(install) = super::siglus::enclosing_package(root) {
+            return Some(install);
+        }
         Some("Siglus: Gameexe.dat・Scene.pck")
     } else if xp3 {
         Some("吉里吉里: data.xp3・ゲームアーカイブ/プラグイン")
@@ -177,6 +184,7 @@ pub(super) fn inspect(target: &Path) -> Option<GameInstallation> {
         root: root.to_owned(),
         evidence: evidence?,
         launch_candidates,
+        config_titles: Vec::new(),
     })
 }
 
