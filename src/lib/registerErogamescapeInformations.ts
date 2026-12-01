@@ -5,7 +5,7 @@ export async function registerErogamescapeInformations() {
   // 詳細未登録の EGS 情報 ID 群を取得
   const erogamescapeIds = await commandGetNotRegisteredErogamescapeInformationIds()
   if (!erogamescapeIds.length) {
-    return
+    return 0
   }
 
   const query = `select gamelist.id, gamelist.gamename, gamelist.furigana, gamelist.sellday, gamelist.okazu, brandlist.brandname, brandlist.brandfurigana from gamelist inner join brandlist on brandlist.id = gamelist.brandname where gamelist.id IN (${erogamescapeIds.join(
@@ -22,4 +22,5 @@ export async function registerErogamescapeInformations() {
       brandnameRuby: row[6],
     })),
   )
+  return rows.length
 }

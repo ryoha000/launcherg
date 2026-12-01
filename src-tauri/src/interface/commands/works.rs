@@ -48,6 +48,31 @@ pub async fn backfill_thumbnail_sizes(
 }
 
 #[tauri::command]
+pub async fn retry_missing_catalog_thumbnails(
+    modules: State<'_, Arc<Modules>>,
+) -> anyhow::Result<usize, CommandError> {
+    let enqueued = modules
+        .work_thumbnail_use_case()
+        .enqueue_missing_catalog_thumbnails()
+        .await?;
+    if enqueued > 0 {
+        ImageQueueDrainService::drain_until_empty(modules.image_queue_runner().as_ref()).await?;
+        modules
+            .work_thumbnail_use_case()
+            .backfill_thumbnail_sizes()
+            .await?;
+        modules
+            .pubsub()
+            .notify(PubSubEvent::AppSignalRefetchWorks(AppSignalPayload {
+                source: AppSignalSourcePayload::NativeMessagingHost,
+                event: AppSignalEventPayload::RefetchWorks,
+                issued_at: Utc::now(),
+            }))?;
+    }
+    Ok(enqueued)
+}
+
+#[tauri::command]
 pub async fn list_work_lnks(
     modules: State<'_, Arc<Modules>>,
     work_id: String,

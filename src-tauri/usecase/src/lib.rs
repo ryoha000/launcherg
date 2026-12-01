@@ -30,3 +30,5 @@ pub mod work_pipeline;
 #[cfg(test)]
 mod work_pipeline_test;
 pub mod work_thumbnail;
+#[cfg(test)]
+mod work_thumbnail_test;

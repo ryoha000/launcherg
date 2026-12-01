@@ -2,6 +2,8 @@ import type { AllGameCacheOne } from '@/lib/types'
 import { fetch } from '@tauri-apps/plugin-http'
 import {
   commandGetAllGameCacheLastUpdated,
+  commandGetInvalidThumbnailCacheIds,
+  commandRetryMissingCatalogThumbnails,
   commandUpdateAllGameCache,
 } from '@/lib/command'
 import { scrapeSql } from './scrapeSql'
@@ -15,13 +17,13 @@ WHEN dmm_genre='mono' AND dmm_genre_2='pcgame' THEN 'https://pics.dmm.co.jp/mono
 WHEN dlsite_id IS NOT NULL AND (dlsite_domain='pro' OR dlsite_domain='soft') THEN 'https://img.dlsite.jp/modpub/images2/work/professional/' || left(dlsite_id,2) || LPAD(CAST(CAST(RIGHT(LEFT(dlsite_id, LENGTH(dlsite_id)-3), LENGTH(dlsite_id)-5) AS INTEGER) + 1 AS TEXT), LENGTH(dlsite_id)-5, '0') || '000/' || dlsite_id || '_img_main.jpg'
 WHEN dlsite_id IS NOT NULL THEN 'https://img.dlsite.jp/modpub/images2/work/doujin/' || left(dlsite_id,2) || LPAD(CAST(CAST(RIGHT(LEFT(dlsite_id, LENGTH(dlsite_id)-3), LENGTH(dlsite_id)-5) AS INTEGER) + 1 AS TEXT), LENGTH(dlsite_id)-5, '0') || '000/' || dlsite_id || '_img_main.jpg'
 WHEN dmm IS NOT NULL THEN 'https://pics.dmm.co.jp/mono/game/' || dmm || '/' || dmm || 'pl.jpg'
-WHEN surugaya_1 IS NOT NULL THEN 'https://www.suruga-ya.jp/database/pics/game/' || surugaya_1 || '.jpg'
+WHEN surugaya_1 IS NOT NULL AND TRIM(surugaya_1::text) NOT IN ('', '0') THEN 'https://www.suruga-ya.jp/database/pics/game/' || surugaya_1 || '.jpg'
 ELSE '' END AS thumbnail_url FROM gamelist`
 
 export async function scrapeAllGameCacheOnes(ids: number[]) {
   const idGameNamePairs: AllGameCacheOne[] = []
   for (let i = 0; i < ids.length; i += STEP) {
-    const inQuery = ids.map(v => `'${v}'`).join(',')
+    const inQuery = ids.slice(i, i + STEP).map(v => `'${v}'`).join(',')
     const query = `${ALL_GAME_CACHE_BASE_QUERY} WHERE id IN (${inQuery});`
     const rows = await scrapeSql(query, 3)
     idGameNamePairs.push(
@@ -53,7 +55,7 @@ export async function scrapeAllGame(idCursor = 0) {
   return idGameNamePairs
 }
 
-export async function initializeAllGameCache() {
+async function updateCatalogTitles() {
   let objValue: AllGameCacheOne[] = []
   try {
     const lastUpdated = await commandGetAllGameCacheLastUpdated()
@@ -79,4 +81,25 @@ export async function initializeAllGameCache() {
     objValue = [...initValue, ...(await scrapeAllGame(maxId + 1))]
   }
   await commandUpdateAllGameCache(objValue)
+}
+
+export async function initializeAllGameCache(onCatalogReady?: () => Promise<void>) {
+  try {
+    await updateCatalogTitles()
+  }
+  finally {
+    // オフラインでも、端末に保存済みのカタログで購入作品を照合できる。
+    await onCatalogReady?.()
+  }
+
+  // 旧データの 0.jpg を最新の作品情報に置き換える。取得失敗時は次回再試行する。
+  const invalidIds = await commandGetInvalidThumbnailCacheIds()
+  const repairBatchSize = 500
+  for (let i = 0; i < invalidIds.length; i += repairBatchSize) {
+    const refreshed = await scrapeAllGameCacheOnes(invalidIds.slice(i, i + repairBatchSize))
+    if (refreshed.length > 0) {
+      await commandUpdateAllGameCache(refreshed)
+    }
+  }
+  await commandRetryMissingCatalogThumbnails()
 }

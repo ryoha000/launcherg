@@ -10,6 +10,7 @@
   import {
     commandBackfillThumbnailSizes,
     commandGetWorkDetailsByWorkId,
+    commandLinkUnmappedDmmTitles,
     commandListWorkLnks,
     commandProcessPendingExeLinks,
     commandShowOsNotification,
@@ -27,7 +28,6 @@
   import { initialize, routeLoaded } from '@/store/tabs'
 
   const appEvent = useEvent()
-  const setDetailPromise = $derived(registerErogamescapeInformations())
   const notifiedDownloads = new Set<string>()
   const activeDownloadNotifications = new Set<string>()
   let pendingNotificationTarget = $state<{ workId: string, issuedAt: number, activationUrl: string } | null>(null)
@@ -134,11 +134,27 @@
     await handleDeepLinkUrl(pending.activationUrl)
   }
 
+  const refreshWorks = () => Promise.all([
+    sidebarWorks.refetch(),
+    queryClient.invalidateQueries({ queryKey: queryKeys.workDetails.all() }),
+  ])
+
+  const refreshPurchaseCatalog = async () => {
+    try {
+      await commandLinkUnmappedDmmTitles()
+    }
+    finally {
+      await refreshWorks()
+    }
+    if (await registerErogamescapeInformations())
+      await refreshWorks()
+  }
+
   const init = async () => {
     await runLocalMigrationV3()
     await commandProcessPendingExeLinks()
     initialize()
-    initializeAllGameCache()
+    void initializeAllGameCache(refreshPurchaseCatalog).catch(error => console.error('作品カタログの更新に失敗しました', error))
     commandBackfillThumbnailSizes()
   }
 
@@ -187,7 +203,7 @@
       if (event.type !== 'refetchWorks')
         return
 
-      void sidebarWorks.refetch()
+      void refreshPurchaseCatalog().catch(error => console.error('購入作品の詳細の更新に失敗しました', error))
     })
 
     void appEvent.startListen('appSignal:refetchWork', ({ event }) => {
@@ -210,12 +226,10 @@
 
 <main class='grid grid-rows-[auto_1fr] h-full w-full bg-(bg-primary) font-sans'>
   <Titlebar />
-  {#await setDetailPromise then _}
-    <QueryClientProvider client={queryClient}>
-      <Layout>
-        <Router {routes} hooks={{ post: routeLoaded }} />
-      </Layout>
-      <ImportDropFiles />
-    </QueryClientProvider>
-  {/await}
+  <QueryClientProvider client={queryClient}>
+    <Layout>
+      <Router {routes} hooks={{ post: routeLoaded }} />
+    </Layout>
+    <ImportDropFiles />
+  </QueryClientProvider>
 </main>

@@ -81,6 +81,10 @@ export async function commandGetNotRegisteredErogamescapeInformationIds() {
   return await invoke<number[]>('get_not_registered_erogamescape_information_ids', {})
 }
 
+export async function commandLinkUnmappedDmmTitles() {
+  return invoke<number>('link_unmapped_dmm_titles')
+}
+
 export interface ErogamescapeInformationInput {
   erogamescapeId: number
   gamenameRuby: string
@@ -114,6 +118,14 @@ export async function commandUpdateAllGameCache(gameCaches: AllGameCacheOne[]) {
   await invoke('update_all_game_cache', {
     gameCaches,
   })
+}
+
+export async function commandGetInvalidThumbnailCacheIds() {
+  return await invoke<number[]>('get_invalid_thumbnail_cache_ids')
+}
+
+export async function commandRetryMissingCatalogThumbnails() {
+  return await invoke<number>('retry_missing_catalog_thumbnails')
 }
 
 export async function commandGetGameCandidates(filepath: string) {

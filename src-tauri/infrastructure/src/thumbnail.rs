@@ -28,7 +28,13 @@ pub fn build_thumbnail_paths(
 
 pub async fn download_to_file(url: &str, path: &str) -> anyhow::Result<()> {
     let client = reqwest::Client::new();
-    let res = client.get(url).send().await.context("download failed")?;
+    let res = client
+        .get(url)
+        .send()
+        .await
+        .context("download failed")?
+        .error_for_status()
+        .context("download returned an HTTP error")?;
     let bytes = res.bytes().await.context("read body failed")?;
     let mut file = std::fs::File::create(path).context("create file failed")?;
     file.write_all(&bytes).context("write file failed")?;
@@ -38,6 +44,8 @@ pub async fn download_to_file(url: &str, path: &str) -> anyhow::Result<()> {
 pub fn resize_image(src: &str, dst: &str, dst_width_px: u32) -> anyhow::Result<()> {
     let img = ImageReader::open(src)
         .context("open image failed")?
+        .with_guessed_format()
+        .context("detect image format failed")?
         .decode()
         .context("decode image failed")?;
     let width = NonZeroU32::new(img.width()).ok_or_else(|| anyhow::anyhow!("invalid width"))?;
@@ -117,5 +125,20 @@ impl ThumbnailService for ThumbnailServiceImpl {
             Ok((w, h)) => Ok(Some((w, h))),
             Err(_) => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn resize_image_拡張子と異なるpng形式を読み取る() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("source.jpg");
+        let dst = dir.path().join("result.png");
+        image::RgbImage::new(4, 2)
+            .save_with_format(&src, image::ImageFormat::Png)
+            .unwrap();
+        super::resize_image(src.to_str().unwrap(), dst.to_str().unwrap(), 8).unwrap();
+        assert_eq!(image::image_dimensions(dst).unwrap(), (8, 4));
     }
 }

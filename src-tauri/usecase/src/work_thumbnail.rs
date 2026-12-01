@@ -1,7 +1,11 @@
 use std::sync::Arc;
 
 use derive_new::new;
-use domain::repository::{manager::RepositoryManager, works::WorkRepository as _, RepositoriesExt};
+use domain::repository::{
+    all_game_cache::AllGameCacheRepository as _, manager::RepositoryManager,
+    save_image_queue::ImageSaveQueueRepository as _, works::WorkRepository as _, RepositoriesExt,
+};
+use domain::save_image_queue::{ImagePreprocess, ImageSrcType};
 use domain::service::save_path_resolver::SavePathResolver;
 use std::marker::PhantomData;
 
@@ -21,6 +25,54 @@ where
     M: RepositoryManager<R>,
     R: RepositoriesExt + Send + Sync + 'static,
 {
+    pub async fn enqueue_missing_catalog_thumbnails(&self) -> anyhow::Result<usize> {
+        let resolver = self.resolver.clone();
+        self.manager
+            .run_in_transaction(move |repos| {
+                Box::pin(async move {
+                    let works = repos.work().list_all_details().await?;
+                    let mut pending = Vec::new();
+                    for work in works {
+                        let Some(egs_id) = work.erogamescape_id else {
+                            continue;
+                        };
+                        let dst = resolver.thumbnail_png_path(&work.work.id.value);
+                        if !std::path::Path::new(&dst).exists() {
+                            pending.push((egs_id, dst));
+                        }
+                    }
+                    let mut enqueued = 0;
+                    for chunk in pending.chunks(500) {
+                        let ids = chunk.iter().map(|(id, _)| *id).collect();
+                        let rows = repos.all_game_cache().get_by_ids(ids).await?;
+                        for (id, dst) in chunk {
+                            let Some(game) = rows.iter().find(|game| game.id == *id) else {
+                                continue;
+                            };
+                            let url = game.thumbnail_url.trim();
+                            if url.is_empty()
+                                || url == "https://www.suruga-ya.jp/database/pics/game/0.jpg"
+                            {
+                                continue;
+                            }
+                            repos
+                                .image_queue()
+                                .enqueue(
+                                    url,
+                                    ImageSrcType::Url,
+                                    dst,
+                                    ImagePreprocess::ResizeForWidth400,
+                                )
+                                .await?;
+                            enqueued += 1;
+                        }
+                    }
+                    Ok(enqueued)
+                })
+            })
+            .await
+    }
+
     pub async fn backfill_thumbnail_sizes(&self) -> anyhow::Result<usize> {
         let resolver = self.resolver.clone();
         let updated = self

@@ -6,6 +6,16 @@ use crate::interface::models::all_game_cache::AllGameCacheOne;
 use crate::interface::module::{Modules, ModulesExt};
 
 #[tauri::command]
+pub async fn link_unmapped_dmm_titles(
+    modules: State<'_, Arc<Modules>>,
+) -> anyhow::Result<usize, CommandError> {
+    Ok(modules
+        .all_game_cache_use_case()
+        .link_unmapped_dmm_titles()
+        .await?)
+}
+
+#[tauri::command]
 pub async fn get_all_game_cache_last_updated(
     modules: State<'_, Arc<Modules>>,
 ) -> anyhow::Result<(i32, String), CommandError> {
@@ -38,4 +48,14 @@ pub async fn get_game_cache_by_id(
         .get(id)
         .await?
         .and_then(|v| Some(v.into())))
+}
+
+#[tauri::command]
+pub async fn get_invalid_thumbnail_cache_ids(
+    modules: State<'_, Arc<Modules>>,
+) -> anyhow::Result<Vec<i32>, CommandError> {
+    Ok(modules
+        .all_game_cache_use_case()
+        .list_invalid_thumbnail_ids()
+        .await?)
 }

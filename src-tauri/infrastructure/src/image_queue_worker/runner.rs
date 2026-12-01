@@ -15,7 +15,7 @@ where
     W: WindowsExt + Send + Sync + 'static,
 {
     worker: Arc<ImageQueueWorker<M, R, W>>,
-    is_running: std::sync::atomic::AtomicBool,
+    drain_lock: tokio::sync::Mutex<()>,
 }
 
 impl<M, R, W> ImageQueueRunnerImpl<M, R, W>
@@ -28,7 +28,7 @@ where
         let worker = Arc::new(ImageQueueWorker::new(manager, resolver, windows));
         Self {
             worker,
-            is_running: std::sync::atomic::AtomicBool::new(false),
+            drain_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -43,7 +43,7 @@ where
         ));
         Self {
             worker,
-            is_running: std::sync::atomic::AtomicBool::new(false),
+            drain_lock: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -55,22 +55,8 @@ where
     W: WindowsExt + Send + Sync + 'static,
 {
     async fn drain_until_empty(&self) -> anyhow::Result<()> {
-        // Non-blocking single-flight guard
-        if self
-            .is_running
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Relaxed,
-            )
-            .is_err()
-        {
-            return Ok(());
-        }
-        let result = self.worker.drain_until_empty().await;
-        self.is_running
-            .store(false, std::sync::atomic::Ordering::Release);
-        result
+        // 同時実行中の処理が終わった後も再度キューを確認する。
+        let _guard = self.drain_lock.lock().await;
+        self.worker.drain_until_empty().await
     }
 }

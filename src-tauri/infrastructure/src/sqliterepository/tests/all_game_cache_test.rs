@@ -60,3 +60,34 @@ async fn all_game_cache_normal_flows() {
         assert_eq!(rest.len(), 1);
     }
 }
+
+#[tokio::test]
+async fn list_invalid_thumbnail_ids_不正なurlのみ登録作品を優先する() {
+    let db = TestDatabase::new().await.unwrap();
+    let repo = db.sqlite_repository();
+    let invalid = "https://www.suruga-ya.jp/database/pics/game/0.jpg";
+    repo.all_game_cache()
+        .update(vec![
+            NewAllGameCacheOne::new(1, "未登録".into(), invalid.into()),
+            NewAllGameCacheOne::new(2, "登録済".into(), invalid.into()),
+            NewAllGameCacheOne::new(3, "正常".into(), "https://example.com/0.jpg".into()),
+            NewAllGameCacheOne::new(4, "空".into(), "".into()),
+        ])
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO works (id, title) VALUES ('w', '登録済')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO work_erogamescape_map (work_id, erogamescape_id) VALUES ('w', 2)")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo.all_game_cache()
+            .list_invalid_thumbnail_ids()
+            .await
+            .unwrap(),
+        vec![2, 1]
+    );
+}

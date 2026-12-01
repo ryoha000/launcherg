@@ -43,6 +43,15 @@ impl AllGameCacheRepository for RepositoryImpl<domain::all_game_cache::AllGameCa
             .collect())
     }
 
+    async fn list_invalid_thumbnail_ids(&mut self) -> anyhow::Result<Vec<i32>> {
+        self.executor.with_conn(|conn| Box::pin(async move {
+            let ids = sqlx::query_scalar::<_, i32>(
+                "SELECT id FROM all_game_caches a WHERE thumbnail_url = 'https://www.suruga-ya.jp/database/pics/game/0.jpg' ORDER BY EXISTS (SELECT 1 FROM work_erogamescape_map m WHERE m.erogamescape_id = a.id) DESC, id"
+            ).fetch_all(conn).await?;
+            Ok(ids)
+        })).await
+    }
+
     async fn get_all(&mut self) -> anyhow::Result<AllGameCache> {
         let rows: Vec<AllGameCacheTable> = self
             .executor
