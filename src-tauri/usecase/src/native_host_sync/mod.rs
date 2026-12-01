@@ -53,7 +53,7 @@ pub struct DmmPackKey {
 #[derive(Clone, Debug)]
 /// DMM 由来のゲーム同期パラメータ。キーは `(store_id, category, subcategory)`。
 /// - `egs` が `Some` の場合、EGS 情報をコレクションへ反映し、EGS マップも作成/更新する。
-/// - `egs` が `None` の場合、与えられた `gamename` を用いて要素IDを採番し、マッピングのみ作成する。
+/// - `egs` が `None` の場合、与えられた `gamename` を用いてカタログと照合する。
 pub struct DmmSyncGameParam {
     pub store_id: String,
     pub category: String,

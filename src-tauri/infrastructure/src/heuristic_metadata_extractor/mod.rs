@@ -1,17 +1,14 @@
 use domain::{
     game_matcher::{
         config::{INSTALL_HELPER_NAMES, NOT_GAME_TERMS},
-        has_conflicting_title_variant, normalize, GameMatcher,
+        has_conflicting_title_variant, normalize, rank_scan_titles, GameMatcher,
     },
     scan::{
         CandidateKind, LaunchMetadataReader, MetadataExtractor, ResolvedWork, WorkCandidate,
         WorkCandidateOrResolvedWork,
     },
 };
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashSet, sync::Arc};
 
 mod installation;
 mod installed_products;
@@ -361,68 +358,11 @@ impl HeuristicMetadataExtractor {
         }
         diagnostic.attributes.sort();
         diagnostic.attributes.dedup();
-        let max_score = found
-            .iter()
-            .flat_map(|(_, matches)| matches.iter().map(|(_, score)| *score))
-            .fold(0.0f32, f32::max);
-        // 完全一致を優先し、版の省略候補があるだけでは通常版の一致を拒否しない。
-        let threshold = max_score;
-        let mut intersection: Option<HashSet<i32>> = None;
-        let mut games = HashMap::new();
-        for (_, matches) in &found {
-            // 別の情報源に正式名がある場合、弱い副題省略だけの情報源は対抗票にしない。
-            // 同じ情報源の正式名と版候補は併記し、版の曖昧さは残す。
-            if max_score >= 1.0 && !matches.iter().any(|(_, score)| *score >= 1.0) {
-                continue;
-            }
-            let ids: HashSet<_> = matches
-                .iter()
-                .filter(|(_, score)| *score >= threshold)
-                .map(|(game, _)| game.id)
-                .collect();
-            if ids.is_empty() {
-                continue;
-            }
-            intersection = Some(match intersection {
-                Some(previous) => previous.intersection(&ids).copied().collect(),
-                None => ids,
-            });
-            for (game, score) in matches {
-                if *score >= threshold {
-                    games.insert(game.id, game.clone());
-                }
-            }
-        }
-        let ids = intersection.unwrap_or_default();
-        let mut catalog: Vec<_> = ids.iter().filter_map(|id| games.get(id)).cloned().collect();
-        if catalog.is_empty() {
-            catalog = games.values().cloned().collect();
-        }
-        // 一致度が同じなら独立した情報源の多さを優先する。
-        // 製品情報・正規リンク名を内部EXE名より重くし、同点でも安定して1件を選ぶ。
-        let rank = |id| {
-            let bits = found
-                .iter()
-                .filter(|(_, matches)| {
-                    matches
-                        .iter()
-                        .any(|(game, score)| game.id == id && *score >= threshold)
-                })
-                .fold(0u8, |bits, (source, _)| bits | source);
-            (
-                bits.count_ones(),
-                bits & 16 != 0,
-                bits & 4 != 0,
-                bits & 2 != 0,
-                bits & 8 != 0,
-            )
-        };
-        catalog.sort_by(|a, b| {
-            (options.prefer_existing && self.experiment_existing_ids.contains(&b.id))
-                .cmp(&(options.prefer_existing && self.experiment_existing_ids.contains(&a.id)))
-                .then_with(|| rank(b.id).cmp(&rank(a.id)))
-                .then_with(|| a.id.cmp(&b.id))
+        let ranked = rank_scan_titles(&found, |id| {
+            options.prefer_existing && self.experiment_existing_ids.contains(&id)
         });
+        let max_score = ranked.max_score;
+        let catalog = &ranked.catalog;
         let local_title = || {
             if !helper
                 && !shortcut.is_empty()
@@ -456,9 +396,9 @@ impl HeuristicMetadataExtractor {
         } else {
             fallback_title.clone()
         };
-        diagnostic.reason = if ids.is_empty() && !games.is_empty() {
+        diagnostic.reason = if ranked.agreeing_ids == 0 && !catalog.is_empty() {
             "conflicting_evidence"
-        } else if ids.len() > 1 {
+        } else if ranked.agreeing_ids > 1 {
             "ambiguous_title"
         } else if max_score < 1.0
             && (installation.is_none() || max_score < 0.9)
@@ -468,12 +408,10 @@ impl HeuristicMetadataExtractor {
         } else {
             "recognized"
         };
-        let chosen = if ids.len() == 1 {
-            ids.iter().next().and_then(|id| games.get(id))
-        } else if options.choose_best {
+        let chosen = if options.choose_best {
             catalog.first()
         } else {
-            None
+            ranked.unique_match()
         };
         if let Some(game) = chosen.filter(|_| {
             max_score >= 1.0
@@ -550,7 +488,11 @@ impl HeuristicMetadataExtractor {
                         title
                     },
                     root: install.root,
-                    catalog_candidates: catalog.into_iter().map(|g| (g.id, g.gamename)).collect(),
+                    catalog_candidates: ranked
+                        .catalog
+                        .into_iter()
+                        .map(|g| (g.id, g.gamename))
+                        .collect(),
                     catalog_score: max_score,
                     launch_candidates: install.launch_candidates,
                     launch_candidate: launch_verified.then_some(launch_candidate),

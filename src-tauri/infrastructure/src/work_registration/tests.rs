@@ -29,6 +29,78 @@ fn create_service(
     create_service_with_windows(test_db, windows)
 }
 
+#[tokio::test]
+async fn register_dmm商品idを優先し未連携の購入だけを同じ作品のまま補完する() {
+    use domain::all_game_cache::NewAllGameCacheOne;
+    use domain::game_matcher::Matcher;
+    use domain::repository::works::DmmWorkRepository;
+    use usecase::all_game_cache::AllGameCacheUseCase;
+
+    let db = TestDatabase::new().await.unwrap();
+    let repo = db.sqlite_repository();
+    let service = create_service(&db);
+    let request = |store_id: &str, title: &str, exact_id: Option<i32>| {
+        let mut keys = vec![UniqueWorkKey::Dmm {
+            store_id: store_id.to_owned(),
+            category: "digital".into(),
+            subcategory: "pcgame".into(),
+        }];
+        keys.extend(exact_id.map(UniqueWorkKey::ErogamescapeId));
+        WorkRegistrationRequest {
+            keys,
+            insert: WorkInsert {
+                title: title.to_owned(),
+                path: None,
+                egs_info: None,
+                icon: None,
+                thumbnail: None,
+                parent_pack_dmm_key: None,
+            },
+        }
+    };
+    let old = request("has_8vd2n0w5", "ワンナイトアフター -ONE NIGHT AFTER-", None);
+    let exact = request("other", "ワンナイトアフター", Some(99));
+    let initial = service.register(vec![old.clone(), exact]).await.unwrap();
+    let unlinked = repo.dmm_work().list_unlinked_works().await.unwrap();
+    assert_eq!(unlinked.len(), 1);
+    assert_eq!(unlinked[0].id, initial[0].work_id);
+
+    repo.all_game_cache()
+        .update(vec![
+            NewAllGameCacheOne::new(41047, "ワンナイトアフター".into(), String::new()),
+            NewAllGameCacheOne::new(12, "新規作品".into(), String::new()),
+        ])
+        .await
+        .unwrap();
+    let catalog = repo.all_game_cache().get_all().await.unwrap();
+    let uc = AllGameCacheUseCase::with_matcher(
+        Arc::new(SqliteRepositoryManager::new(Arc::new(db.pool.clone()))),
+        Arc::new(Matcher::with_default_config(catalog)),
+    );
+    assert_eq!(uc.link_unmapped_dmm_titles().await.unwrap(), 1);
+    assert_eq!(uc.link_unmapped_dmm_titles().await.unwrap(), 0);
+    let synced = service
+        .register(vec![
+            old,
+            request("new", "新規作品 DL版", None),
+            request("other", "ワンナイトアフター", None),
+            request("exact", "新規作品", Some(77)),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(synced[0].work_id, initial[0].work_id);
+    assert!(!synced[0].is_new_work);
+    for (row, expected) in synced.iter().zip([41047, 12, 99, 77]) {
+        let work = repo
+            .work()
+            .find_details_by_work_id(row.work_id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(work.erogamescape_id, Some(expected));
+    }
+}
+
 fn create_service_with_windows<W>(
     test_db: &TestDatabase,
     windows: Arc<W>,

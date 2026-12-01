@@ -31,7 +31,7 @@ where
     /// - 既存チェック: `(store_id, category, subcategory)` が存在すればスキップ（冪等）
     /// - 親 pack は作品として登録せず、子作品の登録時に親 pack の DMM キーをそのまま保存する
     /// - `egs: Some` の場合、EGS に紐づく要素を用意・更新した上で DMM マッピングを upsert
-    /// - `egs: None` の場合、空要素を採番し DMM マッピングのみ upsert
+    /// - `egs: None` の場合、登録処理で購入作品名をローカルカタログと照合する
     pub async fn sync_dmm_games(
         &self,
         games: Vec<DmmSyncGameParam>,

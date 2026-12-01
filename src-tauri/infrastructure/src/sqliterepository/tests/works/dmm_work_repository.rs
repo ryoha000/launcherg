@@ -6,6 +6,48 @@ use domain::repository::{
 use domain::works::{NewDmmWork, NewWork};
 
 #[tokio::test]
+async fn list_unlinked_works_未連携のdmm作品を作品単位で返す() {
+    let db = TestDatabase::new().await.unwrap();
+    let repo = db.sqlite_repository();
+    let mut expected = Vec::new();
+    for (title, store_ids, mapped) in [
+        ("複数の商品に含まれる作品", vec!["single", "packed"], false),
+        ("連携済み", vec!["linked"], true),
+        ("ローカル作品", vec![], false),
+    ] {
+        let work = repo
+            .work()
+            .upsert(&NewWork::new(title.into()))
+            .await
+            .unwrap();
+        for id in store_ids.iter() {
+            repo.dmm_work()
+                .upsert(&NewDmmWork::new(
+                    (*id).into(),
+                    "digital".into(),
+                    "pcgame".into(),
+                    work.clone(),
+                ))
+                .await
+                .unwrap();
+        }
+        if mapped {
+            repo.work()
+                .upsert_erogamescape_map(work.clone(), 1)
+                .await
+                .unwrap();
+        }
+        if !store_ids.is_empty() && !mapped {
+            expected.push(domain::works::Work::new(work, title.into()));
+        }
+    }
+    assert_eq!(
+        repo.dmm_work().list_unlinked_works().await.unwrap(),
+        expected
+    );
+}
+
+#[tokio::test]
 async fn dmm_works_upsert_and_find_by_store_key() {
     let test_db = TestDatabase::new().await.unwrap();
     let repo = test_db.sqlite_repository();
