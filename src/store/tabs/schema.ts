@@ -219,6 +219,7 @@ function fillTemplate(template: string, params: Record<string, string>): string 
   for (const [k, v] of Object.entries(params)) {
     out = out.replace(new RegExp(`:${k}\\([^)]*\\)`), v)
     out = out.replace(new RegExp(`:${k}(?!\\()`, 'g'), v)
+    out = out.replace(new RegExp(`\\(\\?<${k}>[^)]*\\)`), v)
   }
   return out
 }

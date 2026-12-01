@@ -18,14 +18,14 @@ export const ROUTE_REGISTRY = [
   },
   {
     kind: 'works',
-    pathTemplate: '/works/(?<id>[^?]*)',
+    pathTemplate: '/works/:id([^?]*)',
     component: Work,
     icon: 'i-material-symbols-computer-outline-rounded',
     tab: keyedTab(pathParamExtractor('id'), queryParamExtractor('gamename')),
   },
   {
     kind: 'memos',
-    pathTemplate: '/memos/(?<id>[^?]*)',
+    pathTemplate: '/memos/:id([^?]*)',
     component: Memo,
     icon: 'i-material-symbols-drive-file-rename-outline',
     tab: keyedTab(

@@ -1,5 +1,6 @@
 import type { Descriptor } from '@/router/registry'
 import { describe, expect, it } from 'vitest'
+import { buildRoutes } from '@/router/registry'
 import {
   buildPath,
   getTabActionFromLocation,
@@ -130,6 +131,47 @@ describe('tabs/schema: buildPath', () => {
     })
     expect(buildPath(k, '456')).toBe('/works/456')
     expect(buildPath(k)).toBe('/works/:id(\\d+)')
+  })
+
+  it('works / memos の pathTemplate で buildPath と buildRoutes と getTabActionFromLocation が整合する', () => {
+    const works = d({
+      kind: 'works',
+      pathTemplate: '/works/:id([^?]*)',
+      tab: keyedTab(pathParamExtractor('id'), queryParamExtractor('gamename')),
+    })
+    const memos = d({
+      kind: 'memos',
+      pathTemplate: '/memos/:id([^?]*)',
+      tab: keyedTab(pathParamExtractor('id'), queryParamExtractor('gamename', v => `メモ - ${v}`)),
+    })
+
+    expect(buildPath(works, 'work-123')).toBe('/works/work-123')
+    expect(buildPath(memos, 'work-123')).toBe('/memos/work-123')
+
+    const routes = buildRoutes([works, memos])
+    expect(routes[0]?.path).toBe('/works/(?<id>[^?]*)')
+    expect(routes[1]?.path).toBe('/memos/(?<id>[^?]*)')
+
+    const action = getTabActionFromLocation([works, memos], {
+      path: buildPath(works, 'work-123'),
+      queryParams: { gamename: 'テスト作品' },
+    })
+    expect(action).toEqual({
+      mode: 'keyed',
+      type: 'works',
+      key: 'work-123',
+      title: 'テスト作品',
+      href: '/works/work-123?gamename=%E3%83%86%E3%82%B9%E3%83%88%E4%BD%9C%E5%93%81',
+    })
+  })
+
+  it('named group 形式のテンプレートでも buildPath がパラメータを埋め込める', () => {
+    const k = d({
+      kind: 'works',
+      pathTemplate: '/works/(?<id>[^?]*)',
+      tab: keyedTab(pathParamExtractor('id')),
+    })
+    expect(buildPath(k, 'work-123')).toBe('/works/work-123')
   })
 })
 
