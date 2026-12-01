@@ -185,7 +185,9 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
     /// Refresh an existing browser integration after an application update.
     /// Initial browser registration remains an explicit user action.
     pub async fn refresh_existing_integration(&self) -> Result<bool, ExtensionInstallerError> {
-        let manifest_path = self.get_package_dir().join("native-messaging-manifest.json");
+        let manifest_path = self
+            .get_package_dir()
+            .join("native-messaging-manifest.json");
         if !manifest_path.is_file() {
             return Ok(false);
         }
@@ -328,7 +330,9 @@ fn stage_native_host(source: &Path, version_dir: &Path) -> Result<PathBuf, io::E
 
 fn copy_directory(source: &Path, destination: &Path) -> Result<(), ExtensionInstallerError> {
     // Publish the manifest last, so the browser never reloads a partial update.
-    let mut entries = walkdir::WalkDir::new(source).into_iter().collect::<Result<Vec<_>, _>>()
+    let mut entries = walkdir::WalkDir::new(source)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|e| ExtensionInstallerError::Package(e.to_string()))?;
     entries.sort_by_key(|entry| entry.path() == source.join("manifest.json"));
     for entry in entries {
