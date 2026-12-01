@@ -27,8 +27,9 @@ export function useVirtualScrollerMasonry(elements: Readable<SidebarWorkItem[]>,
     if (!containerWidth) {
       return []
     }
-    const itemNumPerRow = Math.floor(
-      (containerWidth + itemGap) / (minItemWidth + itemGap),
+    const itemNumPerRow = Math.max(
+      1,
+      Math.floor((containerWidth + itemGap) / (minItemWidth + itemGap)),
     )
     const itemWidth = Math.floor(
       (containerWidth - itemGap * (itemNumPerRow - 1)) / itemNumPerRow,
@@ -89,6 +90,7 @@ export function useVirtualScrollerMasonry(elements: Readable<SidebarWorkItem[]>,
   layouts.subscribe((v) => {
     setVirtualHeight(
       Math.max(
+        0,
         ...v.map((v) => {
           const lastIndex = v.length - 1
           const lastTop = v[lastIndex].top

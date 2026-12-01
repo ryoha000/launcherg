@@ -15,7 +15,8 @@
 
   const { workDetail, workInformation, autoPlay = false }: Props = $props()
 
-  const seiyaUrlPromise = $derived(seiya.getUrl(workDetail.title).catch(() => ''))
+  const title = $derived(workDetail.title)
+  const seiyaUrlPromise = $derived(seiya.getUrl(title).catch(() => ''))
   const summaryValue = $derived([
     {
       label: 'ブランド',

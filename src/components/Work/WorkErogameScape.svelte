@@ -15,8 +15,8 @@
 
   const workDetailQuery = useWorkDetailsByWorkIdQuery(workId)
   const appEvent = useEvent()
+  const erogameScapeId = $derived($workDetailQuery.data?.erogamescapeId)
   const workInformationPromise = $derived.by(async () => {
-    const erogameScapeId = $workDetailQuery.data?.erogamescapeId
     if (!erogameScapeId) {
       return undefined
     }
