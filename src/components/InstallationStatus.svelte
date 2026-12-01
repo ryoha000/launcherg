@@ -23,7 +23,8 @@
         return exhaustive }
     }
   })
-  const percent = $derived(job.totalBytes > 0 ? Math.min(100, Math.floor(job.receivedBytes / job.totalBytes * 100)) : null)
+  const showDownloadProgress = $derived(job.phase === 'downloading' && !job.retryRequested)
+  const percent = $derived(job.totalBytes > 0 && !awaitingCompletion ? Math.max(0, Math.min(100, Math.floor(job.receivedBytes / job.totalBytes * 100))) : null)
   async function retryInstall() {
     error = ''
     try {
@@ -34,11 +35,33 @@
 </script>
 
 <div class='min-w-0 text-text-primary space-y-2' aria-live='polite'>
-  <p class='text-body2 font-medium' class:text-accent-error={job.phase === 'failed' && !job.retryRequested} class:text-accent-warning={job.phase === 'blocked'} class:text-accent-success={job.phase === 'ready'}>{label}</p>
-  {#if job.phase === 'downloading' && !job.retryRequested}
-    {#if percent !== null && !awaitingCompletion}<progress class='h-2 w-full' max='100' value={percent} aria-label='ダウンロードの進み具合'></progress>{/if}
-    <p class='text-(body2 text-secondary)'>{job.completed} / {job.expected}ファイル完了{percent !== null && !awaitingCompletion ? ` · ${percent}%` : ''}</p>
-    {#if awaitingCompletion}<p class='text-(body2 text-secondary)'>ファイルの受信は終わっています。ブラウザのダウンロード一覧（Ctrl+J）で、確認を求められていないか見てください。</p>{/if}
+  <div class='flex items-center gap-3.5'>
+    {#if showDownloadProgress}
+      <div class='relative grid h-[62px] w-[62px] shrink-0 place-items-center'>
+        <svg class='absolute inset-0 h-full w-full' viewBox='0 0 64 64' fill='none' stroke-width='4' aria-hidden='true'>
+          <circle cx='32' cy='32' r='28' stroke='#39424e' />
+          {#if percent !== null && percent > 0}
+            <circle cx='32' cy='32' r='28' pathLength='100' transform='rotate(-90 32 32)' stroke='#b5a4e9' stroke-linecap='round' stroke-dasharray={`${percent} 100`} class='motion-safe:transition-[stroke-dasharray] motion-safe:(duration-200 ease-out)' />
+          {/if}
+        </svg>
+        {#if percent !== null}
+          <span role='progressbar' aria-label='ダウンロードの進み具合' aria-valuenow={percent} aria-valuemin='0' aria-valuemax='100' class='inline-flex items-baseline gap-px text-xl text-text-secondary font-semibold leading-none tabular-nums'>
+            {percent}<small class='text-caption font-medium'>%</small>
+          </span>
+        {:else}
+          <span aria-hidden='true' class="h-5 w-5 text-text-tertiary {awaitingCompletion ? 'i-material-symbols-schedule-rounded' : 'i-material-symbols-download-rounded'}"></span>
+        {/if}
+      </div>
+    {/if}
+    <div class='min-w-0 space-y-0.5'>
+      <p class='text-body2 font-medium' class:text-accent-error={job.phase === 'failed' && !job.retryRequested} class:text-accent-warning={job.phase === 'blocked'} class:text-accent-success={job.phase === 'ready'}>{label}</p>
+      {#if showDownloadProgress}
+        <p class='text-(caption text-secondary) tabular-nums'>{job.completed} / {job.expected} ファイル完了</p>
+      {/if}
+    </div>
+  </div>
+  {#if showDownloadProgress && awaitingCompletion}
+    <p class='text-(body2 text-secondary)'>ファイルの受信は終わっています。ブラウザのダウンロード一覧（Ctrl+J）で、確認を求められていないか見てください。</p>
   {/if}
   {#if job.phase === 'blocked'}
     <p class='whitespace-pre-wrap break-words text-(body2 text-secondary)'>{job.error}</p>

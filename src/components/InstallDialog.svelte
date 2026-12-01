@@ -8,6 +8,7 @@
   import { useStorageSettingsMutation, useStorageSettingsQuery } from '@/lib/data/queries/storagePaths'
   import { queryClient } from '@/lib/data/queryClient'
   import { queryKeys } from '@/lib/data/queryKeys'
+  import { showInfoToast } from '@/lib/toast'
   import { installationRequest, waitingInstallations } from '@/store/gameAdd'
 
   const activity = useIntegrationActivityQuery()
@@ -50,6 +51,7 @@
       await get(openUrl).mutateAsync(request.url)
       waitingInstallations.update(items => [{ ...request, requestedAt: Date.now() }, ...items.filter(i => i.workId !== request.workId)])
       installationRequest.set(null)
+      showInfoToast(`「${request.title}」のダウンロード開始を待っています`)
     }
     catch (cause) { error = String(cause) }
   }
@@ -74,7 +76,7 @@
         <InputPath path={directory} on:update={e => directory = e.detail.value} label='ゲームの保存先' directory withFilter={false} placeholder='空欄で既定の保存先を使用' />
         <p class='text-(body2 text-tertiary)'>この中にゲームごとのフォルダを作成します。変更した保存先は次回以降にも使用します。</p>
       </fieldset>
-      <p class='text-(body2 text-tertiary)'>進み具合はこのゲームの詳細画面と「インストール状況」で確認できます。ダウンロードしたファイルは、インストール後も削除されません。</p>
+      <p class='text-(body2 text-tertiary)'>進み具合は「インストール状況」で確認できます。ダウンロードしたファイルは、インストール後も削除されません。</p>
       <div class='flex justify-end gap-2'>
         <Button text='キャンセル' onclick={close} disabled={busy} />
         <Button text={busy ? '準備しています…' : 'インストールを開始'} variant='success' onclick={start} disabled={busy} />

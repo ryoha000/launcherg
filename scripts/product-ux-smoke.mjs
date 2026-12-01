@@ -22,7 +22,9 @@ const bootstrap = String.raw`
   window.fixture = {
     calls: [], works: [], ready: false, clipboard: '', clipboardFailure: false, openUrlFailure: false,
     settings: { imageStorageDir: null, downloadedGameStorageDir: null },
-    activity: { connected: false, downloadDirectory: 'C:\\Users\\Player\\Games\\downloaded_games', jobs: [], syncs: [] },
+    activity: { connected: false, downloadDirectory: 'C:\\Users\\Player\\Games\\downloaded_games', jobs: [
+      { id: 'old-job', store: 'DLsite', storeId: 'RJ0', phase: 'ready', completed: 1, expected: 1, receivedBytes: 100, totalBytes: 100, error: '', updatedAt: 1, connected: false, retryRequested: false },
+    ], syncs: [] },
   };
   mockIPC(async (command, args) => {
     const f = window.fixture; f.calls.push({ command, args });
@@ -66,6 +68,8 @@ const refresh = () => page.evaluate(async () => {
 try {
   await page.goto(origin)
   await page.getByRole('button', { name: '最初のゲームを追加', exact: true }).waitFor()
+  await refresh()
+  assert.equal(await page.locator('.toastify').count(), 0, '起動時に読み込んだ履歴は通知しない')
   await page.screenshot({ animations: 'disabled', path: output + '/01-empty-library.png' })
   await page.getByRole('button', { name: '最初のゲームを追加', exact: true }).click()
   await page.getByRole('button', { name: 'DMMを開く', exact: true }).waitFor()
@@ -129,10 +133,19 @@ try {
   await page.getByRole('button', { name: 'Close modal', exact: true }).waitFor({ state: 'hidden' })
   assert.ok(await page.evaluate(() => window.fixture.calls.some(c => c.command === 'open_url' && c.args.url === 'https://dlsoft.dmm.co.jp/library/')))
   assert.equal(await page.evaluate(() => window.fixture.calls.filter(c => c.command === 'copy_extension_for_development').length), 1, 'Both stores must share one extension setup')
+  // ゲーム一覧を狭い幅で読み込み、画面を広げるとカードの幅も再計算される。
+  await page.setViewportSize({ width: 560, height: 600 })
   await page.evaluate(async () => {
     window.fixture.works = [{ id: 'work-1', title: 'テストゲーム', dlsite: { id: 1, storeId: 'RJ1', category: 'maniax' } }]
     const { sidebarWorks } = await import('/src/store/sidebarWorks.ts')
     await sidebarWorks.refetch()
+  })
+  const gameCard = page.locator('.backface-hidden').getByRole('link', { name: 'テストゲーム', exact: true })
+  await gameCard.waitFor({ timeout: 5000 })
+  assert.ok(await gameCard.evaluate(card => card.clientWidth > 0 && card.clientWidth < 256), '狭い画面では1列のゲームカードを表示する')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.waitForFunction(card => card.clientWidth >= 256, await gameCard.elementHandle(), { timeout: 5000 })
+  await page.evaluate(async () => {
     const { goto } = await import('/node_modules/.vite/deps/@mateothegreat_svelte5-router.js')
     await goto('/works/work-1?gamename=' + encodeURIComponent('テストゲーム'))
   })
@@ -149,6 +162,11 @@ try {
   await page.getByRole('button', { name: 'キャンセル', exact: true }).click()
   await page.getByRole('button', { name: 'Close modal', exact: true }).waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(() => window.fixture.calls.filter(c => c.command === 'set_storage_settings').length), 0, 'Cancelling must not save a destination edit')
+  const workPositions = () => Promise.all([
+    page.getByRole('button', { name: 'メモ', exact: true }).boundingBox().then(box => box?.y),
+    page.getByText('作品情報', { exact: true }).boundingBox(),
+  ])
+  const initialPositions = await workPositions()
   await page.getByRole('button', { name: 'インストール', exact: true }).click()
   await destination.waitFor()
   assert.equal(await destination.inputValue(), defaultDestination, 'Reopening must discard cancelled edits')
@@ -160,19 +178,44 @@ try {
   await page.getByRole('button', { name: 'インストールを開始', exact: true }).click()
   await page.getByRole('button', { name: 'Close modal', exact: true }).waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(() => window.fixture.settings.downloadedGameStorageDir), 'D:\\Games')
+  const statusButton = page.getByRole('button', { name: '状況を見る', exact: true })
+  await page.locator('.toastify').filter({ hasText: '「テストゲーム」のダウンロード開始を待っています' }).waitFor()
+  assert.deepEqual(await workPositions(), initialPositions, 'ダウンロード待ちでもメモと作品情報の位置を維持する')
+  assert.equal(await page.getByText('ダウンロードの開始を待っています', { exact: true }).count(), 0)
+  await statusButton.click()
   await page.getByText('ダウンロードの開始を待っています', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'ブラウザの設定を確認', exact: true }).click()
   await page.getByRole('heading', { name: 'ブラウザの設定', exact: true }).waitFor()
   await page.locator('[data-modal-header]').getByRole('button', { name: '戻る', exact: true }).click()
   await page.getByRole('heading', { name: 'ゲームを追加', exact: true }).waitFor()
-  await page.getByRole('button', { name: 'Close modal', exact: true }).click()
-  await page.getByRole('button', { name: 'Close modal', exact: true }).waitFor({ state: 'hidden' })
+  await page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'ゲームを追加', exact: true }) }).getByRole('button', { name: 'Close modal' }).click()
+  const center = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'インストール状況', exact: true }) })
+  await center.getByRole('button', { name: 'Close modal' }).click()
+  await center.waitFor({ state: 'hidden' })
   await page.evaluate(() => {
-    window.fixture.activity.jobs = [{ id: 'job-1', store: 'DLsite', storeId: 'RJ1', phase: 'downloading', completed: 1, expected: 3, receivedBytes: 50, totalBytes: 100, error: '', updatedAt: Date.now(), connected: true, retryRequested: false }]
+    window.fixture.activity.jobs.unshift({ id: 'job-1', store: 'DLsite', storeId: 'RJ1', phase: 'downloading', completed: 0, expected: 4, receivedBytes: 0, totalBytes: 0, error: '', updatedAt: Date.now(), connected: true, retryRequested: false })
   })
   await refresh()
-  await page.getByText('ダウンロード中', { exact: true }).waitFor()
+  await page.locator('.toastify').filter({ hasText: '「テストゲーム」をダウンロードしています' }).waitFor()
+  assert.deepEqual(await workPositions(), initialPositions)
+  await statusButton.click()
+  const downloadLabel = center.getByText('ダウンロード中', { exact: true })
+  await downloadLabel.waitFor()
+  const ring = center.getByRole('progressbar', { name: 'ダウンロードの進み具合' })
+  const labelPosition = () => downloadLabel.evaluate(label => [label.offsetLeft, label.offsetTop])
+  const initialLabelPosition = await labelPosition()
+  assert.equal(await ring.count(), 0, '総容量が分かるまでは割合を表示しない')
+  for (const [receivedBytes, completed] of [[5, 0], [55, 2]]) {
+    await page.evaluate(update => Object.assign(window.fixture.activity.jobs[0], update), { receivedBytes, completed, totalBytes: 100 })
+    await refresh()
+    await ring.and(center.locator(`[aria-valuenow="${receivedBytes}"]`)).waitFor()
+    assert.equal((await ring.textContent()).trim(), receivedBytes + '%')
+    await center.getByText(`${completed} / 4 ファイル完了`, { exact: true }).waitFor()
+    assert.deepEqual(await labelPosition(), initialLabelPosition, '割合が判明したときも桁が増えたときもラベルを動かさない')
+  }
   await page.screenshot({ animations: 'disabled', path: output + '/06-downloading.png' })
+  const centerHeader = center.locator('[data-modal-header]')
+  const centerHeaderPosition = await centerHeader.boundingBox()
   await page.evaluate(() => {
     window.fixture.activity.jobs[0].phase = 'blocked'
     window.fixture.activity.jobs[0].receivedBytes = 100
@@ -180,8 +223,8 @@ try {
   })
   await refresh()
   await page.getByText('ブラウザでダウンロードが保留されています', { exact: true }).waitFor()
+  assert.deepEqual(await centerHeader.boundingBox(), centerHeaderPosition, '保留理由が表示されても状況画面の見出しと閉じるボタンを動かさない')
   assert.equal(await page.getByRole('progressbar').count(), 0, 'A browser hold must not appear as a completed progress bar')
-  assert.equal(await page.getByRole('button', { name: 'ブラウザで保留中', exact: true }).isDisabled(), true)
   assert.equal(await page.getByRole('button', { name: '再試行', exact: true }).count(), 0, 'A security hold must be resolved in the browser')
   await page.setViewportSize({ width: 800, height: 600 })
   await page.getByText('ダウンロードに使ったブラウザでCtrl+Jを押し、表示された案内を確認してください。', { exact: true }).scrollIntoViewIfNeeded()
@@ -196,18 +239,41 @@ try {
   await page.getByText('ダウンロード中', { exact: true }).waitFor()
   await page.evaluate(() => { window.fixture.activity.jobs[0].phase = 'failed'; window.fixture.activity.jobs[0].error = '保存先の空き容量が不足しています。' })
   await refresh()
+  await page.locator('.toastify').filter({ hasText: '「テストゲーム」のインストールに失敗しました' }).waitFor()
+  await center.getByRole('button', { name: 'Close modal' }).click()
+  await center.waitFor({ state: 'hidden' })
+  assert.deepEqual(await workPositions(), initialPositions, '失敗時も作品詳細のレイアウトを維持する')
+  await statusButton.click()
   await page.getByRole('button', { name: '再試行', exact: true }).click()
   await page.getByText('再試行を受け付けました', { exact: true }).waitFor()
   assert.ok(await page.evaluate(() => window.fixture.calls.some(c => c.command === 'retry_installation' && c.args.jobId === 'job-1')))
   await page.screenshot({ animations: 'disabled', path: output + '/07-retry.png' })
-  await page.evaluate(() => { window.fixture.activity.jobs[0].phase = 'ready'; window.fixture.activity.jobs[0].error = ''; window.fixture.activity.jobs[0].retryRequested = false; window.fixture.ready = true })
+  await center.getByRole('button', { name: 'Close modal' }).click()
+  await center.waitFor({ state: 'hidden' })
+  const memoButton = await page.getByRole('button', { name: 'メモ', exact: true }).elementHandle()
+  await page.evaluate(() => {
+    const { activity, works } = window.fixture
+    Object.assign(activity.jobs[0], { phase: 'ready', error: '', retryRequested: false })
+    works[0].installAt = new Date().toISOString()
+    window.fixture.ready = true
+  })
   await refresh()
   await page.getByRole('button', { name: 'プレイ', exact: true }).waitFor()
+  const readyToast = page.locator('.toastify').filter({ hasText: '「テストゲーム」のインストールが完了しました' })
+  await readyToast.waitFor()
+  assert.equal(await readyToast.evaluate(toast => getComputedStyle(toast).position), 'fixed')
+  assert.deepEqual(await workPositions(), initialPositions, '完了通知とプレイボタンの表示で作品詳細を動かさない')
+  assert.ok(await memoButton.evaluate(button => button.isConnected), 'インストール日時の再取得中も操作ボタンを表示し続ける')
+  await refresh()
+  assert.equal(await readyToast.count(), 1, '同じ完了を再通知しない')
+  assert.equal(await page.getByText('インストール完了', { exact: true }).count(), 0)
   await page.getByRole('button', { name: /^インストール状況/ }).click()
-  await page.getByText('インストール完了', { exact: true }).last().waitFor()
+  await center.locator('section').filter({ hasText: 'テストゲーム' }).getByText('インストール完了', { exact: true }).waitFor()
   await page.screenshot({ animations: 'disabled', path: output + '/08-installation-center.png' })
   await page.getByRole('button', { name: 'Close modal', exact: true }).click()
   await page.getByRole('button', { name: 'Close modal', exact: true }).waitFor({ state: 'hidden' })
+  await readyToast.waitFor({ state: 'detached' })
+  assert.deepEqual(await workPositions(), initialPositions, '通知が消えても作品詳細を動かさない')
   await page.getByRole('button', { name: 'Open Settings', exact: true }).click()
   await page.getByRole('heading', { name: '設定', exact: true }).waitFor()
   const settingsText = await page.locator('body').innerText()

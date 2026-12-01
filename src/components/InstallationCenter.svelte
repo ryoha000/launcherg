@@ -9,15 +9,24 @@
   import { useIntegrationActivityQuery } from '@/lib/data/queries/integrationActivity'
   import { queryClient } from '@/lib/data/queryClient'
   import { queryKeys } from '@/lib/data/queryKeys'
+  import { showErrorToast, showInfoToast } from '@/lib/toast'
   import { ROUTE_REGISTRY } from '@/router/const'
-  import { showInstallations, waitingInstallations } from '@/store/gameAdd'
+  import { gameAdd, showInstallations, waitingInstallations } from '@/store/gameAdd'
   import { sidebarWorks } from '@/store/sidebarWorks'
   import { buildPath } from '@/store/tabs/schema'
 
   const activity = useIntegrationActivityQuery(true)
   const jobs = $derived($activity.data?.jobs ?? [])
   const activeCount = $derived(jobs.filter(j => j.phase !== 'ready').length + $waitingInstallations.length)
-  const finished = new Set<string>()
+  const phaseMessages = {
+    downloading: 'をダウンロードしています',
+    blocked: 'のダウンロードがブラウザで保留されています',
+    extracting: 'のファイルを解凍しています',
+    failed: 'のインストールに失敗しました',
+    ready: 'のインストールが完了しました',
+  } satisfies Record<InstallationJob['phase'], string>
+  const lastPhases = new Map<string, InstallationJob['phase']>()
+  let hasSnapshot = false
   function workFor(job: InstallationJob) {
     return $sidebarWorks.find(w => job.store === 'DMM' ? w.dmm?.storeId === job.storeId : w.dlsite?.storeId === job.storeId)
   }
@@ -29,18 +38,27 @@
     void goto(`${buildPath(ROUTE_REGISTRY.find(r => r.kind === 'works')!, work.id)}?${new URLSearchParams({ gamename: work.title })}`)
   }
   $effect(() => {
-    let refreshPending = false
     const matched = $waitingInstallations.filter(w => jobs.some(j => j.store === w.store && j.storeId === w.storeId && j.updatedAt >= w.requestedAt - 2000))
     if (matched.length)
       waitingInstallations.update(items => items.filter(i => !matched.includes(i)))
+  })
+  $effect(() => {
+    if (!$activity.data)
+      return
+    let refreshWorks = false
     for (const job of jobs) {
-      if (job.phase !== 'ready' || finished.has(job.id))
+      if (lastPhases.get(job.id) === job.phase)
         continue
-      finished.add(job.id)
-      refreshPending = true
+      lastPhases.set(job.id, job.phase)
+      if (hasSnapshot) {
+        const notify = job.phase === 'failed' ? showErrorToast : showInfoToast
+        notify(`「${workFor(job)?.title ?? job.storeId}」${phaseMessages[job.phase]}`)
+      }
+      if (job.phase === 'ready')
+        refreshWorks = true
     }
-    if (refreshPending) {
-      refreshPending = false
+    hasSnapshot = true
+    if (refreshWorks) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.workLnk.all() })
       void queryClient.invalidateQueries({ queryKey: queryKeys.workDetails.all() })
       void sidebarWorks.refetch()
@@ -48,8 +66,8 @@
   })
 </script>
 
-<Button text={`インストール状況${activeCount ? ` (${activeCount})` : ''}`} leftIcon='i-material-symbols-download-rounded' onclick={() => showInstallations.set(true)} />
-<Modal isOpen={$showInstallations} title='インストール状況' withFooter={false} onclose={() => showInstallations.set(false)} maxWidth='max-w-160'>
+<Button text={`インストール状況${activeCount ? ` (${activeCount})` : ''}`} appendClass='w-46 tabular-nums' leftIcon='i-material-symbols-download-rounded' onclick={() => showInstallations.set(true)} />
+<Modal isOpen={$showInstallations && !$gameAdd} title='インストール状況' withFooter={false} onclose={() => showInstallations.set(false)} fullmodal maxWidth='max-h-112 max-w-160'>
   <div class='divide-y divide-border-primary'>
     {#if $activity.isError}
       <p role='alert' class='text-accent-error'>インストール状況を読み込めませんでした。{String($activity.error)}</p>

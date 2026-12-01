@@ -96,9 +96,7 @@
   const installPopoverOptions = $derived(installOptions.map(option => option.store))
 
   const install = (url: string) => {
-    if (installing)
-      return
-    if (job?.phase === 'failed') {
+    if (installing || job?.phase === 'failed') {
       showInstallations.set(true)
       return
     }
@@ -113,12 +111,18 @@
 
 <div class='min-w-0 flex items-center'>
   {#if isNotInstalled}
-    {#if installOptions.length > 0 && job?.phase !== 'failed'}
+    {#if installOptions.length > 0 && (installing || job?.phase === 'failed')}
+      <Button
+        leftIcon='i-material-symbols-download-rounded'
+        text='状況を見る'
+        onclick={() => showInstallations.set(true)}
+      />
+    {:else if installOptions.length > 0}
       <Button
         appendClass='rounded-r-0'
         leftIcon='i-material-symbols-download-rounded'
-        text={job?.phase === 'blocked' ? 'ブラウザで保留中' : installing ? 'インストール中' : 'インストール'}
-        disabled={installing || $workLnkQuery.isPending}
+        text='インストール'
+        disabled={$workLnkQuery.isPending}
         onclick={() => install(installOptions[0].installUrl)}
       />
       <APopover>
