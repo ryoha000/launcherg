@@ -562,6 +562,23 @@ pub(super) async fn registration_candidates(
 }
 
 impl DmmWorkRepository for RepositoryImpl<domain::works::DmmWork> {
+    async fn list_unlinked_works(&mut self) -> anyhow::Result<Vec<Work>> {
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let rows = query_as::<_, WorkTable>(
+                        "SELECT w.id, w.title FROM works w
+                 WHERE EXISTS (SELECT 1 FROM dmm_works d WHERE d.work_id = w.id)
+                   AND NOT EXISTS (SELECT 1 FROM work_erogamescape_map m WHERE m.work_id = w.id)",
+                    )
+                    .fetch_all(conn)
+                    .await?;
+                    rows.into_iter().map(Work::try_from).collect()
+                })
+            })
+            .await
+    }
+
     async fn upsert(&mut self, new_work: &NewDmmWork) -> anyhow::Result<Id<DmmWork>> {
         let new_work = new_work.clone();
         let dmm_id: i64 = self
@@ -724,6 +741,23 @@ INNER JOIN keys k
 }
 
 impl DlsiteWorkRepository for RepositoryImpl<domain::works::DlsiteWork> {
+    async fn list_unlinked_works(&mut self) -> anyhow::Result<Vec<Work>> {
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let rows = query_as::<_, WorkTable>(
+                        "SELECT w.id, w.title FROM works w
+                 WHERE EXISTS (SELECT 1 FROM dlsite_works d WHERE d.work_id = w.id)
+                   AND NOT EXISTS (SELECT 1 FROM work_erogamescape_map m WHERE m.work_id = w.id)",
+                    )
+                    .fetch_all(conn)
+                    .await?;
+                    rows.into_iter().map(Work::try_from).collect()
+                })
+            })
+            .await
+    }
+
     async fn upsert(&mut self, new_work: &NewDlsiteWork) -> anyhow::Result<Id<DlsiteWork>> {
         let new_work = new_work.clone();
         let dl_id: i64 = self

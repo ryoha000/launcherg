@@ -96,7 +96,7 @@ where
             .run_in_transaction(move |repos| {
                 let resolver = resolver.clone();
                 let windows = windows.clone();
-                let requests = requests.clone();
+                let mut requests = requests;
                 Box::pin(async move {
                     let mut egs_ids = requests
                         .iter()
@@ -119,7 +119,8 @@ where
                     let mut to_insert_lnk: Vec<(domain::StrId<domain::works::Work>, String)> =
                         Vec::new();
 
-                    for req in requests.iter() {
+                    let mut title_index = None;
+                    for req in &mut requests {
                         // 識別子の照合は書き込みと同じトランザクションで行う。
                         let mut store_owners = Vec::with_capacity(req.keys.len());
                         for key in &req.keys {
@@ -137,6 +138,26 @@ where
                                 UniqueWorkKey::ErogamescapeId(_) => None,
                             };
                             store_owners.push(owner);
+                        }
+                        if let Some(id) = matching::infer_store_catalog_id(
+                            &repos,
+                            req,
+                            store_owners.iter().flatten().next(),
+                            &mut title_index,
+                        )
+                        .await?
+                        {
+                            req.keys.push(UniqueWorkKey::ErogamescapeId(id));
+                            store_owners.push(None);
+                            if let std::collections::hash_map::Entry::Vacant(entry) =
+                                egs_to_agc.entry(id)
+                            {
+                                if let Some(game) =
+                                    repos.all_game_cache().get_by_ids(vec![id]).await?.pop()
+                                {
+                                    entry.insert(game);
+                                }
+                            }
                         }
                         let existing_work_id = match store_owners.iter().flatten().next() {
                             Some(owner) => Some(owner.clone()),

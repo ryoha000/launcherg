@@ -151,3 +151,175 @@ async fn migrate_購入登録と起動できる登録を履歴ごと統合する
         pool.close().await;
     }
 }
+
+#[tokio::test]
+async fn migrate_v11_未連携dlsite補完と複数ローカル重複を統合する() {
+    // Arrange
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("library_v11.db3");
+    let path = database.to_str().unwrap();
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(&database)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    let mut config = Config::new(ConfigDbType::Sqlite).set_db_path(path);
+    super::embedded::migrations::runner()
+        .set_target(Target::Version(10))
+        .run(&mut config)
+        .unwrap();
+    sqlx::query("DROP TABLE IF EXISTS pending_work_registration_repairs")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // カタログキャッシュに anemoi を登録
+    sqlx::query(
+        "INSERT INTO all_game_caches (id, gamename, thumbnail_url) VALUES (35435, 'anemoi', '')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 1. anemoi: ローカル(EGSあり) + DLsite(EGSなし)
+    sqlx::query(
+        "INSERT INTO works (id, title, created_at) VALUES
+         ('anemoi_local', 'anemoi', '2026-10-24 05:25:10'),
+         ('anemoi_dl', 'anemoi', '2026-10-24 06:11:47')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO work_erogamescape_map (work_id, erogamescape_id) VALUES ('anemoi_local', 35435)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO work_installs (work_id, install_at, original_path)
+         VALUES ('anemoi_local', '2026-04-24', 'G:\\game\\key\\anemoi\\SiglusEngine.exe')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO dlsite_works (store_id, category, work_id)
+         VALUES ('VJ01005513', 'soft', 'anemoi_dl')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 2. RIDDLE JOKER: 3件重複 (DMM+ローカル1件 + ローカル2件)
+    sqlx::query(
+        "INSERT INTO works (id, title, created_at) VALUES
+         ('rj_main', 'RIDDLE JOKER', '2026-03-26 13:30:24'),
+         ('rj_dup1', 'RIDDLE JOKER', '2026-11-08 03:26:32'),
+         ('rj_dup2', 'RIDDLE JOKER', '2026-11-08 03:26:32')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO work_erogamescape_map (work_id, erogamescape_id) VALUES
+         ('rj_main', 26189), ('rj_dup1', 26189), ('rj_dup2', 26189)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO dmm_works (store_id, category, subcategory, work_id)
+         VALUES ('yuzu_0001', 'digital', 'pcgame', 'rj_main')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO work_installs (work_id, install_at, original_path) VALUES
+         ('rj_main', '2021-02-16', 'G:\\game\\RIDDLE JOKER\\BootStrap.exe'),
+         ('rj_dup1', '2026-11-08', 'G:\\game\\RIDDLE JOKER DL版データ(修正パッチ1.14a適用済み)\\RiddleJoker\\RiddleJoker.exe'),
+         ('rj_dup2', '2026-11-08', 'G:\\game\\RIDDLE JOKER DL版データ(修正パッチ1.14a適用済み)\\startup.exe')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO work_local_sources (source_path, work_id) VALUES
+         ('g:\\game\\riddle joker dl版データ(修正パッチ1.14a適用済み)\\riddlejoker', 'rj_dup1'),
+         ('g:\\game\\riddle joker dl版データ(修正パッチ1.14a適用済み)\\startup.exe', 'rj_dup2')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 3. 極限痴●特異点NEO: 伏字付き DMM + ローカル
+    sqlx::query(
+        "INSERT INTO works (id, title) VALUES
+         ('neo_dmm', '極限痴●特異点NEO'),
+         ('neo_local', '極限痴漢特異点NEO')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO work_erogamescape_map (work_id, erogamescape_id) VALUES
+         ('neo_dmm', 38143), ('neo_local', 38143)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO dmm_works (store_id, category, subcategory, work_id)
+         VALUES ('astronauts_0025', 'digital', 'pcgame', 'neo_dmm')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO work_installs (work_id, install_at, original_path)
+         VALUES ('neo_local', '2026-11-08', 'G:\\game\\Astronauts_Sirius\\極限痴漢特異点NEO\\ExtremeMolesterTerminusNEO.exe')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    // Act
+    let db = Db::from_path(path).await;
+    let pool = db.pool_arc();
+
+    // Assert
+    let works: Vec<(String, String)> = sqlx::query_as("SELECT id, title FROM works ORDER BY id")
+        .fetch_all(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(
+        works,
+        vec![
+            ("anemoi_local".into(), "anemoi".into()),
+            ("neo_local".into(), "極限痴漢特異点NEO".into()),
+            ("rj_main".into(), "RIDDLE JOKER".into()),
+        ]
+    );
+    let dlsite_owner: String =
+        sqlx::query_scalar("SELECT work_id FROM dlsite_works WHERE store_id = 'VJ01005513'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(dlsite_owner, "anemoi_local");
+    let rj_sources: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM work_local_sources WHERE work_id = 'rj_main'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(rj_sources, 2);
+    let violations = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(pool.as_ref())
+        .await
+        .unwrap();
+    assert!(violations.is_empty());
+    pool.close().await;
+}

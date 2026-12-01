@@ -4,9 +4,12 @@ use chrono::{DateTime, Local};
 
 use domain::all_game_cache::AllGameCacheOne as MatcherAllGameCacheOne;
 use domain::all_game_cache::{AllGameCache, AllGameCacheOneWithThumbnailUrl, NewAllGameCacheOne};
-use domain::game_matcher::GameMatcher;
+use domain::game_matcher::{resolve_purchase_title, GameMatcher};
 use domain::repository::{
-    all_game_cache::AllGameCacheRepository, manager::RepositoryManager, RepositoriesExt,
+    all_game_cache::AllGameCacheRepository,
+    manager::RepositoryManager,
+    works::{DlsiteWorkRepository, DmmWorkRepository, WorkRepository},
+    RepositoriesExt,
 };
 use std::marker::PhantomData;
 
@@ -64,9 +67,41 @@ where
             .run(move |repos| Box::pin(async move { repos.all_game_cache().get_by_ids(ids).await }))
             .await
     }
+    pub async fn list_invalid_thumbnail_ids(&self) -> anyhow::Result<Vec<i32>> {
+        self.manager
+            .run(|repos| {
+                Box::pin(async move { repos.all_game_cache().list_invalid_thumbnail_ids().await })
+            })
+            .await
+    }
     pub async fn get_all_game_cache(&self) -> anyhow::Result<AllGameCache> {
         self.manager
             .run(|repos| Box::pin(async move { repos.all_game_cache().get_all().await }))
+            .await
+    }
+    pub async fn link_unmapped_dmm_titles(&self) -> anyhow::Result<usize> {
+        let matcher = self.matcher.clone();
+        self.manager
+            .run_in_transaction(move |repos| {
+                Box::pin(async move {
+                    let mut linked = 0;
+                    let mut seen = std::collections::HashSet::new();
+                    let mut unlinked = repos.dmm_work().list_unlinked_works().await?;
+                    unlinked.extend(repos.dlsite_work().list_unlinked_works().await?);
+                    for work in unlinked {
+                        if !seen.insert(work.id.value.clone()) {
+                            continue;
+                        }
+                        if let Some(id) =
+                            resolve_purchase_title(matcher.find_scan_candidates(&work.title))
+                        {
+                            repos.work().upsert_erogamescape_map(work.id, id).await?;
+                            linked += 1;
+                        }
+                    }
+                    Ok(linked)
+                })
+            })
             .await
     }
     pub async fn get_cache_last_updated(&self) -> anyhow::Result<(i32, DateTime<Local>)> {

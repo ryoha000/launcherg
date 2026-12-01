@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn resolve_purchase_title_ローカルと同じ候補から正式名と副題を照合する() {
+    let catalog = vec![
+        AllGameCacheOne::new(41047, "ワンナイトアフター".into()),
+        AllGameCacheOne::new(10, "同じタイトル".into()),
+        AllGameCacheOne::new(11, "同じタイトル".into()),
+        AllGameCacheOne::new(12, "同じタイトル -正式な副題-".into()),
+        AllGameCacheOne::new(13, "長いシリーズタイトル - II".into()),
+    ];
+    let index = ScanTitleIndex::new(&catalog, &[]);
+    for (title, expected) in [
+        ("ワンナイトアフター -ONE NIGHT AFTER-", Some(41047)),
+        ("ワンナイトアフター DL版", Some(41047)),
+        ("ワンナイトアフター２", None),
+        ("ワンナイトアフター - II", None),
+        ("長いシリーズタイトル", None),
+        ("ワンナイトアフター - Complete Edition", None),
+        ("ワンナイトアフター -体験版-", None),
+        ("同じタイトル", None),
+        ("同じタイトル -正式な副題-", Some(12)),
+        ("未収録", None),
+    ] {
+        assert_eq!(
+            resolve_purchase_title(index.find(title)),
+            expected,
+            "{title}"
+        );
+    }
+}
+
+#[test]
 fn registration_title_score_副題の省略と続編や版の違いを区別する() {
     for (local, store, score) in [
         (
@@ -16,6 +46,22 @@ fn registration_title_score_副題の省略と続編や版の違いを区別す�
             "西園家のかくしゴト",
             "西園家のかくしゴト - Complete Edition",
             0,
+        ),
+        (
+            "はじめるセカイの理想論",
+            "はじめるセカイの理想論 −goodbye world index−",
+            1,
+        ),
+        (
+            "セリカマギア ～王都アダルトショップ編～ Ver.1.06",
+            "セリカマギア ～幼馴染のツンデレ隠れマゾ魔法使いが専用オナホNTRされる王都アダルトショップ編～",
+            1,
+        ),
+        ("極限痴漢特異点NEO", "極限痴●特異点NEO", 2),
+        (
+            "何度目かのはじめまして",
+            "何度目かのはじめまして『ゲーム本編データ・サントラデータ』",
+            2,
         ),
     ] {
         assert_eq!(

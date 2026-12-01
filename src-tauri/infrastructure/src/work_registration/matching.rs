@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use domain::game_matcher::registration_title_score;
+use domain::game_matcher::{
+    config::IGNORE_GAME_ID, registration_title_score, resolve_purchase_title, ScanTitleIndex,
+};
+use domain::repository::all_game_cache::AllGameCacheRepository;
 use domain::{
     repository::{
         works::{WorkRegistrationCandidate, WorkRepository},
@@ -12,6 +15,45 @@ use domain::{
 };
 
 use crate::heuristic_metadata_extractor::version_strings;
+
+pub(super) async fn infer_store_catalog_id(
+    repos: &impl RepositoriesExt,
+    request: &WorkRegistrationRequest,
+    owner: Option<&StrId<Work>>,
+    index: &mut Option<ScanTitleIndex>,
+) -> anyhow::Result<Option<i32>> {
+    if !request.keys.iter().any(|key| {
+        matches!(
+            key,
+            UniqueWorkKey::Dmm { .. } | UniqueWorkKey::Dlsite { .. }
+        )
+    }) || request
+        .keys
+        .iter()
+        .any(|key| matches!(key, UniqueWorkKey::ErogamescapeId(_)))
+    {
+        return Ok(None);
+    }
+    if let Some(id) = owner {
+        if repos
+            .work()
+            .find_details_by_work_id(id.clone())
+            .await?
+            .is_some_and(|work| work.erogamescape_id.is_some())
+        {
+            return Ok(None);
+        }
+    }
+    if index.is_none() {
+        *index = Some(ScanTitleIndex::new(
+            &repos.all_game_cache().get_all().await?,
+            &IGNORE_GAME_ID,
+        ));
+    }
+    Ok(index
+        .as_ref()
+        .and_then(|index| resolve_purchase_title(index.find(&request.insert.title))))
+}
 
 pub(crate) fn local_match_score(store_title: &str, paths: &[Option<&str>]) -> u8 {
     paths

@@ -71,3 +71,54 @@ async fn dlsite_works_upsert_and_find_by_store_key() {
     assert!(updated_by_store_id.is_some());
     assert_eq!(updated_by_store_id.unwrap().category, "doujin");
 }
+
+#[tokio::test]
+async fn list_unlinked_works_未連携のdlsite作品を作品単位で返す() {
+    // Arrange
+    let test_db = TestDatabase::new().await.unwrap();
+    let repo = test_db.sqlite_repository();
+    let unlinked = repo
+        .work()
+        .upsert(&NewWork::new("anemoi".into()))
+        .await
+        .unwrap();
+    let linked = repo
+        .work()
+        .upsert(&NewWork::new("連携済み作品".into()))
+        .await
+        .unwrap();
+    let local_only = repo
+        .work()
+        .upsert(&NewWork::new("ローカルのみ".into()))
+        .await
+        .unwrap();
+    repo.dlsite_work()
+        .upsert(&NewDlsiteWork::new(
+            "VJ01005513".into(),
+            "soft".into(),
+            unlinked.clone(),
+        ))
+        .await
+        .unwrap();
+    repo.dlsite_work()
+        .upsert(&NewDlsiteWork::new(
+            "VJ01009999".into(),
+            "soft".into(),
+            linked.clone(),
+        ))
+        .await
+        .unwrap();
+    repo.work()
+        .upsert_erogamescape_map(linked, 100)
+        .await
+        .unwrap();
+    let _ = local_only;
+
+    // Act
+    let actual = repo.dlsite_work().list_unlinked_works().await.unwrap();
+
+    // Assert
+    assert_eq!(actual.len(), 1);
+    assert_eq!(actual[0].id, unlinked);
+    assert_eq!(actual[0].title, "anemoi");
+}

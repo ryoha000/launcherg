@@ -86,6 +86,7 @@ where
                             continue;
                         }
                         let mut existing = None;
+                        let mut existing_has_local = false;
                         if let Some(egs_id) = req.egs_id {
                             let candidates =
                                 repos.work().find_registration_candidates(egs_id).await?;
@@ -93,17 +94,33 @@ where
                                 RegisterWorkPath::Exe { exe_path } => exe_path.as_str(),
                                 RegisterWorkPath::Lnk { lnk_path } => lnk_path.as_str(),
                             });
-                            existing = best_match(&candidates, |candidate| {
+                            let req_paths = [Some(req.source_path.as_str()), launch_path];
+                            let store_only = best_match(&candidates, |candidate| {
                                 if candidate.has_store && !candidate.has_local {
-                                    local_match_score(
-                                        &candidate.title,
-                                        &[Some(&req.source_path), launch_path],
-                                    )
+                                    local_match_score(&candidate.title, &req_paths)
                                 } else {
                                     0
                                 }
-                            })
-                            .map(|candidate| candidate.work_id.clone());
+                            });
+                            let matched = store_only.or_else(|| {
+                                best_match(&candidates, |candidate| {
+                                    if candidate.has_local {
+                                        let candidate_paths = [
+                                            candidate.local_source.as_deref(),
+                                            candidate.install_path.as_deref(),
+                                        ];
+                                        local_match_score(&candidate.title, &req_paths).max(
+                                            local_match_score(&req.insert.title, &candidate_paths),
+                                        )
+                                    } else {
+                                        0
+                                    }
+                                })
+                            });
+                            if let Some(candidate) = matched {
+                                existing = Some(candidate.work_id.clone());
+                                existing_has_local = candidate.has_local;
+                            }
                         }
                         let is_new_work = existing.is_none();
                         let work_id = match existing {
@@ -119,6 +136,18 @@ where
                             .work()
                             .insert_local_source(work_id.clone(), &source)
                             .await?;
+                        if existing_has_local {
+                            // すでにローカル登録済みの同一作品へ別パスを紐づける場合は、既存の起動先・画像を保持する。
+                            results.push(WorkRegistrationResult {
+                                resolved_keys: req
+                                    .egs_id
+                                    .map(|id| vec![UniqueWorkKey::ErogamescapeId(id)])
+                                    .unwrap_or_default(),
+                                work_id,
+                                is_new_work: false,
+                            });
+                            continue;
+                        }
                         let mut resolved_keys = Vec::new();
                         let mut catalog = HashMap::new();
                         if let Some(id) = req.egs_id {

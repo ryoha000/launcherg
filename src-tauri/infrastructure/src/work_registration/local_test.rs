@@ -366,8 +366,16 @@ async fn register_登録順と同時実行によらず購入情報と起動先�
                 )])
                 .await
                 .unwrap();
-            assert!(second_local[0].is_new_work);
-            assert_ne!(&second_local[0].work_id, id);
+            assert!(!second_local[0].is_new_work);
+            assert_eq!(&second_local[0].work_id, id);
+            let details_after = db
+                .sqlite_repository()
+                .work()
+                .find_details_by_work_id(id.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(details_after.original_path.as_deref(), link.to_str());
         }
     }
 }

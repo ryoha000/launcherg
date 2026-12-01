@@ -304,6 +304,9 @@ impl domain::repository::erogamescape::ErogamescapeRepository for TestRepositori
 
 #[cfg(test)]
 impl domain::repository::works::DmmWorkRepository for TestRepositories {
+    async fn list_unlinked_works(&mut self) -> anyhow::Result<Vec<domain::works::Work>> {
+        self.dmm_work.lock().await.list_unlinked_works().await
+    }
     async fn upsert(
         &mut self,
         new_work: &domain::works::NewDmmWork,
@@ -344,6 +347,9 @@ impl domain::repository::works::DmmWorkRepository for TestRepositories {
 
 #[cfg(test)]
 impl domain::repository::works::DlsiteWorkRepository for TestRepositories {
+    async fn list_unlinked_works(&mut self) -> anyhow::Result<Vec<domain::works::Work>> {
+        self.dlsite_work.lock().await.list_unlinked_works().await
+    }
     async fn upsert(
         &mut self,
         new_work: &domain::works::NewDlsiteWork,
@@ -380,6 +386,13 @@ impl domain::repository::all_game_cache::AllGameCacheRepository for TestReposito
         ids: Vec<i32>,
     ) -> anyhow::Result<Vec<domain::all_game_cache::AllGameCacheOneWithThumbnailUrl>> {
         self.all_game_cache.lock().await.get_by_ids(ids).await
+    }
+    async fn list_invalid_thumbnail_ids(&mut self) -> anyhow::Result<Vec<i32>> {
+        self.all_game_cache
+            .lock()
+            .await
+            .list_invalid_thumbnail_ids()
+            .await
     }
     async fn get_all(&mut self) -> anyhow::Result<domain::all_game_cache::AllGameCache> {
         self.all_game_cache.lock().await.get_all().await

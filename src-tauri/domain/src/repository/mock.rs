@@ -262,6 +262,9 @@ impl crate::repository::erogamescape::ErogamescapeRepository for TestRepositorie
 }
 
 impl crate::repository::works::DmmWorkRepository for TestRepositories {
+    async fn list_unlinked_works(&mut self) -> anyhow::Result<Vec<crate::works::Work>> {
+        self.dmm_work.lock().await.list_unlinked_works().await
+    }
     async fn upsert(
         &mut self,
         new_work: &crate::works::NewDmmWork,
@@ -301,6 +304,9 @@ impl crate::repository::works::DmmWorkRepository for TestRepositories {
 }
 
 impl crate::repository::works::DlsiteWorkRepository for TestRepositories {
+    async fn list_unlinked_works(&mut self) -> anyhow::Result<Vec<crate::works::Work>> {
+        self.dlsite_work.lock().await.list_unlinked_works().await
+    }
     async fn upsert(
         &mut self,
         new_work: &crate::works::NewDlsiteWork,
@@ -336,6 +342,13 @@ impl crate::repository::all_game_cache::AllGameCacheRepository for TestRepositor
         ids: Vec<i32>,
     ) -> anyhow::Result<Vec<crate::all_game_cache::AllGameCacheOneWithThumbnailUrl>> {
         self.all_game_cache.lock().await.get_by_ids(ids).await
+    }
+    async fn list_invalid_thumbnail_ids(&mut self) -> anyhow::Result<Vec<i32>> {
+        self.all_game_cache
+            .lock()
+            .await
+            .list_invalid_thumbnail_ids()
+            .await
     }
     async fn get_all(&mut self) -> anyhow::Result<crate::all_game_cache::AllGameCache> {
         self.all_game_cache.lock().await.get_all().await
