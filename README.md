@@ -20,6 +20,18 @@ task dev
 
 開発版も通常版と同じライブラリ・設定を使用します。ブラウザ拡張やNative Hostを変更した場合は `task build:extension` と `node scripts/stage-release-resources.mjs` を実行して開発版を再起動し、アプリのブラウザ連携手順から準備し直して拡張機能を再読み込みしてください。
 
+### 手元の変更をこのPCにインストールする（Windows x64）
+
+開発環境をセットアップしたら、リポジトリのルートで次を実行し、Windows の管理者権限の確認を許可してください。
+
+```powershell
+task install:local
+```
+
+未コミットの変更を含め、本体・ブラウザ拡張・Native Host をまとめてビルドし、同じバージョンでも上書きインストールします。コミットやバージョン変更は不要です。通常版が起動中ならビルド成功後に閉じ、更新後に開き直します。ブラウザ拡張を変更した場合は、Launcherg の起動後にブラウザの拡張機能管理画面で再読み込みしてください。
+
+`task install:local -- -WhatIf` で、アプリを閉じずにビルドとインストール対象の確認まで実行できます。インストール時のログは `release-artifacts/install-local.log` に出力されます。
+
 ## privacy policy
 
 ### Japanese

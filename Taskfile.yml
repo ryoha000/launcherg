@@ -152,6 +152,11 @@ tasks:
       - node scripts/check-release-version.mjs
       - node scripts/build-release.mjs
       - node scripts/collect-release-artifacts.mjs
+  install:local:
+    description: 作業中の変更を含むWindows版をビルドしてこのPCにインストール
+    platforms: [windows]
+    cmds:
+      - pwsh.exe -NoProfile -File scripts/install-local.ps1 {{.CLI_ARGS}}
   format:rust:
     dir: src-tauri
     cmds:
