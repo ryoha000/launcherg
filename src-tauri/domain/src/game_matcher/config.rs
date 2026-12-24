@@ -40,9 +40,10 @@ pub const REMOVE_WORDS: [&str; 9] = [
 ];
 
 /// インストール済みディレクトリで主 exe として優先したいファイル名
-pub const INSTALL_PRIORITY_NAMES: [&str; 6] = [
+pub const INSTALL_PRIORITY_NAMES: [&str; 7] = [
     "setup.exe",
     "game.exe",
+    "gamepro.exe",
     "start.exe",
     "startmenu.exe",
     "siglusengine.exe",
@@ -83,6 +84,7 @@ pub fn is_helper_executable(name: &str) -> bool {
         || [
             "supporttools",
             "checking",
+            "config",
             "setting",
             "bhvc",
             "reg",

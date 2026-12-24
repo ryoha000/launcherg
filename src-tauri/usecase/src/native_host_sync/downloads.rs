@@ -594,6 +594,38 @@ mod tests {
                 expected_file_name: Some("Game.exe"),
             },
             Case {
+                name: "WOLF RPG Editor の設定ツールより GamePro.exe を優先する",
+                candidates: vec![
+                    ("作品名/Config.exe", CandidateKind::Exe),
+                    ("作品名/GamePro.exe", CandidateKind::Exe),
+                ],
+                expected_file_name: Some("GamePro.exe"),
+            },
+            Case {
+                name: "短い名前の別ツールがあっても GamePro.exe を優先する",
+                candidates: vec![
+                    ("作品名/Tool.exe", CandidateKind::Exe),
+                    ("作品名/GamePro.exe", CandidateKind::Exe),
+                ],
+                expected_file_name: Some("GamePro.exe"),
+            },
+            Case {
+                name: "設定ツールと名前が部分一致するゲーム本体は除外しない",
+                candidates: vec![
+                    ("CONFIG.EXE", CandidateKind::Exe),
+                    ("ConfigQuest.exe", CandidateKind::Exe),
+                ],
+                expected_file_name: Some("ConfigQuest.exe"),
+            },
+            Case {
+                name: "設定ツールとそのショートカットだけなら登録しない",
+                candidates: vec![
+                    ("Config.exe", CandidateKind::Exe),
+                    ("config.lnk", CandidateKind::Shortcut),
+                ],
+                expected_file_name: None,
+            },
+            Case {
                 name: "Start 系の候補群では Start.exe を採用する",
                 candidates: vec![
                     ("Start.exe", CandidateKind::Exe),
