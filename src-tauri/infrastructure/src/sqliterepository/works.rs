@@ -159,7 +159,7 @@ impl WorkRepository for RepositoryImpl<Work> {
                     SELECT 
                         w.id   as work_id,
                         w.title as work_title,
-                        NULL as ce_created_at,
+                        COALESCE(ce.created_at, w.created_at) as registered_at,
                         dw.id   as dmm_id,
                         dw.store_id as dmm_store_id,
                         dw.category as dmm_category,
@@ -167,7 +167,6 @@ impl WorkRepository for RepositoryImpl<Work> {
                         wpp.parent_pack_store_id as parent_dmm_store_id,
                         wpp.parent_pack_category as parent_dmm_category,
                         wpp.parent_pack_subcategory as parent_dmm_subcategory,
-                        NULL as ce_id,
                         wem.id as egs_id,
                         wem.erogamescape_id as egs_erogamescape_id,
                         wem.created_at as egs_created_at,
@@ -194,6 +193,8 @@ impl WorkRepository for RepositoryImpl<Work> {
                         wl.created_at as like_created_at,
                         wl.updated_at as like_updated_at
                     FROM works w
+                    -- V3で移行した作品のworks.created_atは移行日時のため、元の登録日時を優先する。
+                    LEFT JOIN collection_elements ce ON ce.id = w.id
                     LEFT JOIN dmm_works dw ON dw.work_id = w.id
                     LEFT JOIN work_erogamescape_map wem ON wem.work_id = w.id
                     LEFT JOIN erogamescape_information ei ON ei.id = wem.erogamescape_id
@@ -249,7 +250,7 @@ impl WorkRepository for RepositoryImpl<Work> {
                     SELECT 
                         w.id   as work_id,
                         w.title as work_title,
-                        NULL as ce_created_at,
+                        COALESCE(ce.created_at, w.created_at) as registered_at,
                         dw.id   as dmm_id,
                         dw.store_id as dmm_store_id,
                         dw.category as dmm_category,
@@ -257,7 +258,6 @@ impl WorkRepository for RepositoryImpl<Work> {
                         wpp.parent_pack_store_id as parent_dmm_store_id,
                         wpp.parent_pack_category as parent_dmm_category,
                         wpp.parent_pack_subcategory as parent_dmm_subcategory,
-                        NULL as ce_id,
                         wem.id as egs_id,
                         wem.erogamescape_id as egs_erogamescape_id,
                         wem.created_at as egs_created_at,
@@ -284,6 +284,7 @@ impl WorkRepository for RepositoryImpl<Work> {
                         wl.created_at as like_created_at,
                         wl.updated_at as like_updated_at
                     FROM works w
+                    LEFT JOIN collection_elements ce ON ce.id = w.id
                     LEFT JOIN dmm_works dw ON dw.work_id = w.id
                     LEFT JOIN work_erogamescape_map wem ON wem.work_id = w.id
                     LEFT JOIN erogamescape_information ei ON ei.id = wem.erogamescape_id

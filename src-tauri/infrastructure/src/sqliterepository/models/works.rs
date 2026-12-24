@@ -25,7 +25,7 @@ pub struct WorkTable {
 pub struct WorkDetailsRow {
     pub work_id: String,
     pub work_title: String,
-    pub ce_created_at: Option<sqlx::types::chrono::NaiveDateTime>,
+    pub registered_at: sqlx::types::chrono::NaiveDateTime,
     pub dmm_id: Option<i64>,
     pub dmm_store_id: Option<String>,
     pub dmm_category: Option<String>,
@@ -33,7 +33,6 @@ pub struct WorkDetailsRow {
     pub parent_dmm_store_id: Option<String>,
     pub parent_dmm_category: Option<String>,
     pub parent_dmm_subcategory: Option<String>,
-    pub ce_id: Option<i64>,
     pub egs_id: Option<i64>,
     pub egs_erogamescape_id: Option<i32>,
     pub egs_created_at: Option<sqlx::types::chrono::NaiveDateTime>,
@@ -87,9 +86,7 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
             last_play_at: r
                 .play_last_play_at
                 .map(|v| v.and_utc().with_timezone(&chrono::Local)),
-            registered_at: r
-                .ce_created_at
-                .map(|v| v.and_utc().with_timezone(&chrono::Local)),
+            registered_at: Some(r.registered_at.and_utc().with_timezone(&chrono::Local)),
             thumbnail_size: None,
         };
 

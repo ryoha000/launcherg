@@ -145,6 +145,60 @@ async fn work_upsert_and_find_by_title_正常系() {
 }
 
 #[tokio::test]
+async fn list_all_details_移行前と移行後の作品にそれぞれの登録日時を返す() {
+    let db = TestDatabase::new().await.unwrap();
+    sqlx::query(
+        "INSERT INTO collection_elements (id, gamename, created_at)
+         VALUES (42, '移行作品', '2021-12-31 16:00:00')",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO works (id, title, created_at) VALUES
+         ('42', '移行作品', '2025-01-01 00:00:00'),
+         ('new', '新規作品', '2025-05-06 07:08:09')",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    let mut repo = db.sqlite_repository().work();
+    let works = repo.list_all_details().await.unwrap();
+
+    assert_eq!(works.len(), 2);
+    for (id, expected) in [
+        ("42", "2021-12-31T16:00:00Z"),
+        ("new", "2025-05-06T07:08:09Z"),
+    ] {
+        let work = works.iter().find(|w| w.work.id.value == id).unwrap();
+        assert_eq!(work.registered_at, Some(expected.parse().unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn find_details_by_work_id_タイトル更新後も登録日時を保持する() {
+    let db = TestDatabase::new().await.unwrap();
+    let mut repo = db.sqlite_repository().work();
+    let id = domain::StrId::new("test".to_string());
+    sqlx::query(
+        "INSERT INTO works (id, title, created_at) VALUES (?, '更新前', '2020-01-02 03:04:05')",
+    )
+    .bind(&id.value)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    repo.update_title(id.clone(), "更新後").await.unwrap();
+
+    let work = repo.find_details_by_work_id(id).await.unwrap().unwrap();
+
+    assert_eq!(
+        work.registered_at,
+        Some("2020-01-02T03:04:05Z".parse().unwrap())
+    );
+}
+
+#[tokio::test]
 async fn work_find_details_by_work_id_存在しない_空() {
     let test_db = TestDatabase::new().await.unwrap();
     let repo = test_db.sqlite_repository();
