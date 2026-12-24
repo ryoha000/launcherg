@@ -16,7 +16,7 @@
   const { children }: Props = $props()
 </script>
 
-<div class='grid grid-cols-[min-content_1fr] h-full w-full overflow-hidden'>
+<div data-popover-boundary class='grid grid-cols-[min-content_1fr] h-full w-full overflow-hidden'>
   <Sidebar />
   <div
     class='grid grid-(rows-[min-content_min-content_1fr]) h-full min-h-0 min-w-0 overflow-hidden'

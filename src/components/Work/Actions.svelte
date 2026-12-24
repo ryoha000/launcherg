@@ -81,9 +81,9 @@
         : 'i-material-symbols-favorite-outline-rounded'}
       onclick={toggleLike}
     />
-    <APopover panelClass='right-0'>
+    <APopover align='end'>
       {#snippet button()}
-        <ButtonIcon icon='i-material-symbols-menu-rounded' />
+        <ButtonIcon icon='i-material-symbols-menu-rounded' ariaLabel='ゲームのオプション' />
       {/snippet}
       {#snippet children({ close })}
         <SettingPopover

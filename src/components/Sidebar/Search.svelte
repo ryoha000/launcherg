@@ -47,7 +47,7 @@
         placeholder='Filter by title, brand and more'
       />
     </div>
-    <APopover panelClass='right-0'>
+    <APopover align='end'>
       {#snippet button({ open })}
         <ButtonBase
           appendClass='h-8 w-8 flex items-center justify-center'

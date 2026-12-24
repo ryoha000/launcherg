@@ -65,7 +65,7 @@
     連携状況を確認しながら、作品一覧を整理できます。
   </div>
   <div class='mb-1 flex items-center gap-3'>
-    <APopover panelClass='left-0 min-w-56'>
+    <APopover>
       {#snippet button()}
         <Button
           text={storeFilterLabel}
@@ -73,7 +73,7 @@
         />
       {/snippet}
       {#snippet children()}
-        <div class='p-2'>
+        <div class='min-w-56 p-2'>
           <LinkServiceFilter bind:filter={storeFilter} />
         </div>
       {/snippet}

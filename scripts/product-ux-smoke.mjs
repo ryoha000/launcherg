@@ -149,6 +149,33 @@ try {
     const { goto } = await import('/node_modules/.vite/deps/@mateothegreat_svelte5-router.js')
     await goto('/works/work-1?gamename=' + encodeURIComponent('テストゲーム'))
   })
+  // ゲームのメニューは空きに応じて上下を切り替え、収まらない場合だけ内部をスクロールする。
+  const optionsButton = page.locator('button[aria-label="ゲームのオプション"]')
+  await optionsButton.click()
+  const optionsPanelId = await optionsButton.locator('..').getAttribute('aria-controls')
+  const optionsPanel = page.locator(`[id="${optionsPanelId}"]`)
+  await optionsPanel.waitFor()
+  const checkOptionsPanel = async (width, height, { above, scrollable = false }) => {
+    await page.setViewportSize({ width, height })
+    await page.waitForFunction(({ id, above, scrollable }) => {
+      const panel = document.getElementById(id)
+      const anchor = document.querySelector(`[aria-controls="${id}"]`).getBoundingClientRect()
+      const rect = panel.getBoundingClientRect()
+      const titlebarBottom = document.querySelector('[data-tauri-drag-region]').getBoundingClientRect().bottom
+      const margin = Math.min(rect.left, rect.top - titlebarBottom, innerWidth - rect.right, innerHeight - rect.bottom)
+      const gap = above ? anchor.top - rect.bottom : rect.top - anchor.bottom
+      return Math.round(margin) >= 8 && Math.abs(gap - 8) < 1 && Math.abs(rect.right - anchor.right) < 1
+        && (panel.scrollHeight > panel.clientHeight) === scrollable
+    }, { id: optionsPanelId, above, scrollable }, { timeout: 5000 })
+  }
+  await checkOptionsPanel(1280, 900, { above: false })
+  await checkOptionsPanel(820, 480, { above: true })
+  await checkOptionsPanel(1280, 320, { above: true, scrollable: true })
+  await optionsPanel.getByRole('button', { name: 'その他の情報' }).scrollIntoViewIfNeeded()
+  assert.ok(await optionsPanel.evaluate(panel => panel.scrollTop > 0), 'メニュー内をスクロールして最後の項目を表示できる')
+  await checkOptionsPanel(1280, 900, { above: false })
+  await optionsPanel.getByRole('button', { name: 'Close options' }).click()
+  await optionsPanel.waitFor({ state: 'detached' })
   await page.getByRole('button', { name: 'インストール', exact: true }).click()
   const destination = page.getByRole('textbox', { name: 'ゲームの保存先', exact: true })
   await destination.waitFor()
