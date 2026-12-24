@@ -1,26 +1,24 @@
+import type { Readable } from 'svelte/store'
 import type { Attribute } from '@/components/Sidebar/searchAttributes'
 import type { SortOrder } from '@/components/Sidebar/sort'
-import type { Option } from '@/lib/trieFilter'
-import type { SidebarWorkItemsWithLabel } from '@/store/sidebarWorks'
-import {
-
-  FILTER_BY_ATTRIBUTE,
-} from '@/components/Sidebar/searchAttributes'
+import type { SidebarWorkItem } from '@/store/sidebarWorks'
+import { derived } from 'svelte/store'
+import { FILTER_BY_ATTRIBUTE } from '@/components/Sidebar/searchAttributes'
 import { sort } from '@/components/Sidebar/sort'
-import { sidebarWorks } from '@/store/sidebarWorks'
+import { filterWorks } from '@/lib/filter'
 
-export function search(filteredOption: Option<string>[], attributes: Attribute[], order: SortOrder): SidebarWorkItemsWithLabel[] {
-  const filteredElements = sidebarWorks
-    .value()
-    .filter(
-      element =>
-        filteredOption.findIndex(option => option.value === element.id) !== -1,
+export function createSidebarSearch(
+  works: Readable<SidebarWorkItem[]>,
+  query: Readable<string>,
+  attributes: Readable<Attribute[]>,
+  order: Readable<SortOrder>,
+) {
+  const filtered = filterWorks(works, query)
+  return derived([filtered, attributes, order], ([items, attrs, sortOrder]) => {
+    const matches = attrs.reduce(
+      (acc, attr) => attr.enabled ? FILTER_BY_ATTRIBUTE[attr.key](acc) : acc,
+      items,
     )
-
-  const filtered = attributes.reduce(
-    (acc, cur) => (cur.enabled ? FILTER_BY_ATTRIBUTE[cur.key](acc) : acc),
-    filteredElements,
-  )
-
-  return sort(filtered, order)
+    return sort(matches, sortOrder)
+  })
 }

@@ -7,19 +7,30 @@
   import { commandGetWorkDetailsByWorkId } from '@/lib/command'
   import { ROUTE_REGISTRY } from '@/router/const'
   import { gameAdd } from '@/store/gameAdd'
+  import { query } from '@/store/query'
   import { sidebarWorks } from '@/store/sidebarWorks'
   import { buildPath } from '@/store/tabs/schema'
 
   const memoRegex = /^smde_memo-(.+)$/
   const memoPromises = Promise.all(Object.keys(localStorage).map(v => v.match(memoRegex)?.[1] ?? '').filter(Boolean).map(v => commandGetWorkDetailsByWorkId(v)))
-  const shown = sidebarWorks.shown
+  const { shown, order, attributes } = sidebarWorks
   const flattenShown = derived(shown, $shown => $shown.flatMap(v => v.elements))
+  const scrollKey = $derived(JSON.stringify([$query, $order, $attributes.filter(attr => attr.enabled).map(attr => attr.key)]))
 </script>
 <VirtualScroller className='p-8'>
   {#snippet topElement()}
     <div class='mb-6 space-y-6'>
       <div class='flex items-center justify-between gap-4'>
-        <div><h1 class='text-(h2 text-primary) font-semibold'>ゲーム一覧</h1><p class='mt-1 text-(body2 text-secondary)'>{$sidebarWorks.length}本のゲーム</p></div>
+        <div>
+          <h1 class='text-(h2 text-primary) font-semibold'>ゲーム一覧</h1>
+          <p class='mt-1 text-(body2 text-secondary)'>
+            {#if $flattenShown.length < $sidebarWorks.length}
+              全{$sidebarWorks.length}本中{$flattenShown.length}本
+            {:else}
+              {$sidebarWorks.length}本のゲーム
+            {/if}
+          </p>
+        </div>
         <Button text='ゲームを追加' leftIcon='i-material-symbols-add-rounded' onclick={() => gameAdd.set({})} />
       </div>
       {#if $sidebarWorks.length === 0}
@@ -29,6 +40,8 @@
           <p class='text-(body text-secondary)'>インストール済みのゲームや、DMM/DLsiteで購入したゲームをLaunchergに追加できます。</p>
           <div class='flex justify-center'><Button text='最初のゲームを追加' leftIcon='i-material-symbols-add-rounded' onclick={() => gameAdd.set({})} /></div>
         </div>
+      {:else if !$flattenShown.length}
+        <p class='text-(body text-secondary)'>条件に一致するゲームがありません。</p>
       {/if}
       {#await memoPromises then details}
         {#if details.some(Boolean)}
@@ -45,6 +58,6 @@
     </div>
   {/snippet}
   {#snippet children({ containerHeight, contentsWidth, contentsScrollY, setVirtualHeight, contentsScrollTo })}
-    <VirtualScrollerMasonry elements={flattenShown} {setVirtualHeight} {contentsScrollY} {contentsWidth} {containerHeight} {contentsScrollTo} />
+    <VirtualScrollerMasonry elements={flattenShown} {scrollKey} {setVirtualHeight} {contentsScrollY} {contentsWidth} {containerHeight} {contentsScrollTo} />
   {/snippet}
 </VirtualScroller>

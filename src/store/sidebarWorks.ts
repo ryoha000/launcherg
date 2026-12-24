@@ -1,5 +1,10 @@
+import type { SortOrder } from '@/components/Sidebar/sort'
+import { writable } from 'svelte/store'
+import { createSidebarSearch } from '@/components/Sidebar/search'
+import { searchAttributes } from '@/components/Sidebar/searchAttributes'
 import { commandGetWorkDetailsAll, commandUpdateWorkLike } from '@/lib/command'
-import { createWritable } from '@/lib/utils'
+import { localStorageWritable } from '@/lib/utils'
+import { query } from '@/store/query'
 
 export interface SidebarWorkItem {
   id: string
@@ -27,11 +32,11 @@ export interface SidebarWorkItemsWithLabel {
 }
 
 function createSidebarWorks() {
-  const [{ subscribe, update, set }, value] = createWritable<SidebarWorkItem[]>([])
+  const works = writable<SidebarWorkItem[]>([])
 
   const refetch = async () => {
     const rows = await commandGetWorkDetailsAll()
-    set(
+    works.set(
       rows.map(v => ({
         id: v.id,
         title: v.title,
@@ -59,16 +64,20 @@ function createSidebarWorks() {
     const likeAt = isLike
       ? `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
       : null
-    update(elements => elements.map(v => (v.id === workId ? { ...v, likeAt } : { ...v })))
+    works.update(elements => elements.map(v => (v.id === workId ? { ...v, likeAt } : v)))
   }
 
-  const [shown] = createWritable<SidebarWorkItemsWithLabel[]>([])
+  const order = localStorageWritable<SortOrder>('sort-order', 'gamename-asc')
+  const { attributes, toggleEnable } = searchAttributes()
+  const shown = createSidebarSearch(works, query, attributes, order)
 
   return {
-    subscribe,
-    value,
+    subscribe: works.subscribe,
     refetch,
     updateLike,
+    order,
+    attributes,
+    toggleEnable,
     shown,
   }
 }

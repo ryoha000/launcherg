@@ -82,24 +82,15 @@ export function useVirtualScrollerMasonry(elements: Readable<SidebarWorkItem[]>,
   // layout は 2 次元配列で、各要素は 1 列分の要素を持つ(つまり layouts.length は itemNumPerRow)
   const layouts = derived<[typeof elements, typeof contentsWidth], Layout[]>(
     [elements, contentsWidth],
-    ([$elements, $contentsWidth], set) => {
-      set(calculateLayouts($elements, $contentsWidth))
+    ([$elements, $contentsWidth]) => {
+      const columns = calculateLayouts($elements, $contentsWidth)
+      setVirtualHeight(Math.max(0, ...columns.map((column) => {
+        const last = column[column.length - 1]
+        return last.top + last.height
+      })))
+      return columns
     },
   )
-
-  layouts.subscribe((v) => {
-    setVirtualHeight(
-      Math.max(
-        0,
-        ...v.map((v) => {
-          const lastIndex = v.length - 1
-          const lastTop = v[lastIndex].top
-          const lastHeight = v[lastIndex].height
-          return lastTop + lastHeight
-        }),
-      ),
-    )
-  })
 
   const calculateVisibleLayouts = (
     layouts: Layout[],

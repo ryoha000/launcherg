@@ -1,12 +1,17 @@
+<script module lang='ts'>
+  let lastScrollKey: string | undefined
+</script>
+
 <script lang='ts'>
   import type { Readable } from 'svelte/store'
   import type { SidebarWorkItem } from '@/store/sidebarWorks'
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy } from 'svelte'
   import ZappingGameItem from '@/components/Home/ZappingGameItem.svelte'
   import { useVirtualScrollerMasonry } from '@/components/UI/virtualScrollerMasonry'
 
   interface Props {
     elements: Readable<SidebarWorkItem[]>
+    scrollKey: string
     setVirtualHeight: (v: number) => void
     contentsWidth: Readable<number>
     contentsScrollY: Readable<number>
@@ -16,6 +21,7 @@
 
   const {
     elements,
+    scrollKey,
     setVirtualHeight,
     contentsWidth,
     contentsScrollY,
@@ -32,13 +38,10 @@
   )
 
   const LAST_CONTENTS_SCROLL_Y_KEY = 'lastContentsScrollY'
-  onMount(() => {
-    const lastContentsScrollY = localStorage.getItem(
-      LAST_CONTENTS_SCROLL_Y_KEY,
-    )
-    if (lastContentsScrollY) {
-      contentsScrollTo(+lastContentsScrollY)
-    }
+  $effect(() => {
+    const restore = lastScrollKey === undefined || lastScrollKey === scrollKey
+    lastScrollKey = scrollKey
+    contentsScrollTo(restore ? Number(localStorage.getItem(LAST_CONTENTS_SCROLL_Y_KEY)) : 0)
   })
   onDestroy(() => {
     localStorage.setItem(LAST_CONTENTS_SCROLL_Y_KEY, `${$contentsScrollY}`)

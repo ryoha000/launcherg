@@ -1,0 +1,80 @@
+import type { Attribute } from '@/components/Sidebar/searchAttributes'
+import type { SortOrder } from '@/components/Sidebar/sort'
+import type { SidebarWorkItem } from '@/store/sidebarWorks'
+import { derived, get, writable } from 'svelte/store'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createSidebarSearch } from '@/components/Sidebar/search'
+
+const alpha = { id: '1', title: 'Alpha', likeAt: '2026-01-01' }
+const beta = { id: '2', title: 'Beta', brandname: 'テスト', brandnameRuby: 'てすと' }
+const sequel = { id: '3', title: 'Alpha 2' }
+
+function setup(keyword = '') {
+  const works = writable<SidebarWorkItem[]>([alpha, beta])
+  const query = writable(keyword)
+  const attributes = writable<Attribute[]>([])
+  const order = writable<SortOrder>('gamename-asc')
+  const shown = createSidebarSearch(works, query, attributes, order)
+  const ids = derived(shown, groups => groups.flatMap(group => group.elements.map(work => work.id)))
+  return { works, query, attributes, order, ids }
+}
+
+describe('サイドバーとホームの作品検索', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('検索中に一覧を再取得しても、全件表示を挟まず最新の一致作品だけを表示する', () => {
+    const { works, query, ids } = setup()
+    const results: string[][] = []
+    const unsubscribe = ids.subscribe(value => results.push(value))
+    query.set('ALPHA')
+    vi.advanceTimersByTime(200)
+    works.set([alpha, beta, sequel])
+    works.set([beta, sequel])
+    vi.runAllTimers()
+    expect(results).toEqual([['1', '2'], ['1'], ['1', '3'], ['3']])
+    unsubscribe()
+  })
+
+  it('ホームを離れて条件を変えても、戻った瞬間からサイドバーと同じ検索結果になる', () => {
+    const { works, query, attributes, order, ids } = setup('Beta')
+    const sidebar = vi.fn()
+    const leaveSidebar = ids.subscribe(sidebar)
+    const leaveHome = ids.subscribe(() => {})
+    leaveHome()
+    query.set('alpha')
+    works.set([alpha, beta, sequel])
+    order.set('gamename-desc')
+    vi.advanceTimersByTime(200)
+    expect(get(ids)).toEqual(['3', '1'])
+    attributes.set([{ key: 'like', enabled: true }])
+    expect(sidebar).toHaveBeenLastCalledWith(['1'])
+    expect(get(ids)).toEqual(['1'])
+    leaveSidebar()
+  })
+
+  it('最後の画面を閉じたら入力待ちを解除し、再表示時は現在の検索語を使う', () => {
+    const { query, ids } = setup()
+    const unsubscribe = ids.subscribe(() => {})
+    query.set('Alpha')
+    query.set('Beta')
+    expect(vi.getTimerCount()).toBe(1)
+    unsubscribe()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(get(ids)).toEqual(['2'])
+    query.set('')
+    expect(get(ids)).toEqual(['1', '2'])
+  })
+
+  it('作品詳細のブランド名、ひらがな、ローマ字で同じ作品が見つかる', () => {
+    const { query, ids } = setup()
+    for (const value of ['テスト', 'てすと', 'tesuto']) {
+      query.set(value)
+      expect(get(ids)).toEqual(['2'])
+    }
+  })
+})

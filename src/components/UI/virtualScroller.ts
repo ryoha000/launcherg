@@ -19,22 +19,15 @@ export function useVirtualScroller() {
     set(Math.max(0, $scrollY - $headerHeight))
   })
 
-  let notAppliedContentsScrollY = 0
+  let pendingScrollY = 0
   const contentsScrollTo = (y: number) => {
-    const to = y + get(headerHeight)
-    if (!containerNode || containerNode.scrollHeight < to) {
-      notAppliedContentsScrollY = y
+    if (y > 0 && (!containerNode || !get(virtualHeight))) {
+      pendingScrollY = y
       return
     }
-    containerNode.scrollTo({ top: to })
-    notAppliedContentsScrollY = 0
+    pendingScrollY = 0
+    containerNode?.scrollTo({ top: y > 0 ? y + get(headerHeight) : 0 })
   }
-
-  virtualHeight.subscribe(() => {
-    if (notAppliedContentsScrollY) {
-      contentsScrollTo(notAppliedContentsScrollY)
-    }
-  })
 
   const header = (node: HTMLElement) => {
     const resizeObserver = new ResizeObserver((entries) => {
@@ -59,6 +52,9 @@ export function useVirtualScroller() {
         return
       }
       contentsWidth.set(entry.contentRect.width)
+      // 高さが DOM に反映されてから、前回の位置を復元する。
+      if (pendingScrollY && entry.contentRect.height > 0)
+        contentsScrollTo(pendingScrollY)
     })
     resizeObserver.observe(node)
 
@@ -71,9 +67,6 @@ export function useVirtualScroller() {
 
   const container = (node: HTMLElement) => {
     containerNode = node
-    if (notAppliedContentsScrollY) {
-      contentsScrollTo(notAppliedContentsScrollY)
-    }
     const onScroll = (e: Event) => {
       const target = e.target
       if (!(target instanceof HTMLElement)) {

@@ -1,17 +1,11 @@
 <script lang='ts'>
-  import type { SortOrder } from '@/components/Sidebar/sort'
-  import type { Option } from '@/lib/trieFilter'
   import { onMount } from 'svelte'
   import { fly } from 'svelte/transition'
   import Header from '@/components/Sidebar/Header.svelte'
   import MinimalSidebar from '@/components/Sidebar/MinimalSidebar.svelte'
-  import { search } from '@/components/Sidebar/search'
   import Search from '@/components/Sidebar/Search.svelte'
-  import { searchAttributes } from '@/components/Sidebar/searchAttributes'
   import SubHeader from '@/components/Sidebar/SubHeader.svelte'
   import Works from '@/components/Sidebar/Works.svelte'
-  import { sidebarWorkItemsToOptions, useFilter } from '@/lib/filter'
-  import { createWritable, localStorageWritable } from '@/lib/utils'
   import { query } from '@/store/query'
   import { showSidebar } from '@/store/showSidebar'
   import { sidebarWorks } from '@/store/sidebarWorks'
@@ -20,25 +14,7 @@
     await sidebarWorks.refetch()
   })
 
-  const [elementOptions, getElementOptions] = createWritable<Option<string>[]>(
-    [],
-  )
-  sidebarWorks.subscribe(v =>
-    elementOptions.set(sidebarWorkItemsToOptions(v)),
-  )
-
-  const { filtered } = useFilter(query, elementOptions, getElementOptions)
-  const order = localStorageWritable<SortOrder>('sort-order', 'gamename-asc')
-  const { attributes, toggleEnable } = searchAttributes()
-
-  const shown = sidebarWorks.shown
-  filtered.subscribe(() => shown.set(search($filtered, $attributes, $order)))
-  attributes.subscribe(() => shown.set(search($filtered, $attributes, $order)))
-  order.subscribe(() => shown.set(search($filtered, $attributes, $order)))
-
-  sidebarWorks.subscribe(() => {
-    shown.set(search($filtered, $attributes, $order))
-  })
+  const { shown, order, attributes, toggleEnable } = sidebarWorks
 </script>
 
 <div
