@@ -30,9 +30,10 @@ fast_image_resize = { workspace = true }
 base64 = { workspace = true }
 url = { workspace = true }
 ico = { workspace = true }
-sysinfo = { workspace = true }
 axum = { workspace = true }
-windows = { workspace = true }
+windows = { workspace = true, features = [
+  "Win32_System_Diagnostics_ToolHelp"
+] }
 uuid = { workspace = true }
 tauri-plugin-shell = { workspace = true }
 winreg = { workspace = true }

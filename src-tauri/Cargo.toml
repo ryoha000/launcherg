@@ -46,7 +46,6 @@ dirs = "5.0.1"
 fast_image_resize = "3.0.4"
 url = "2.4.1"
 ico = "0.3.0"
-sysinfo = "0.29.10"
 refinery = { version = "0.8.9", features = [ "rusqlite" ] }
 axum = "0.7.5"
 tokio = { version = "1.0", features = [
@@ -138,7 +137,6 @@ dirs = "5.0.1"
 fast_image_resize = "3.0.4"
 url = "2.4.1"
 ico = "0.3.0"
-sysinfo = "0.29.10"
 refinery = { version = "0.8.9", features = [ "rusqlite" ] }
 axum = "0.7.5"
 tokio = { version = "1.0", features = [
