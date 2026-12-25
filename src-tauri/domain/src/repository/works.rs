@@ -13,6 +13,38 @@ pub struct LocalWorkRegistration {
     pub path: String,
 }
 
+/// 指定された取り込み元とカタログIDに限った、トランザクション開始時点の照合情報。
+#[derive(Default, Debug)]
+pub struct LocalRegistrationSnapshot {
+    pub sources: std::collections::HashMap<String, StrId<Work>>,
+    pub candidates: std::collections::HashMap<i32, Vec<WorkRegistrationCandidate>>,
+}
+
+/// 既存の作品に新しい取り込み元だけを紐付ける場合は、ほかの列を追加しない。
+#[derive(Debug)]
+pub struct NewLocalRegistration {
+    pub work_id: StrId<Work>,
+    pub source: String,
+    pub new_work: Option<(NewWork, Option<i32>)>,
+    pub lnk_path: Option<String>,
+    pub install: Option<(DateTime<Local>, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StoreRegistration {
+    pub key: crate::service::work_registration::UniqueWorkKey,
+    pub work_id: StrId<Work>,
+    pub erogamescape_id: Option<i32>,
+}
+
+/// 登録先がないことを同一トランザクション内で確認したストア商品。
+#[derive(Debug)]
+pub struct NewStoreWork {
+    pub work: Work,
+    pub key: crate::service::work_registration::UniqueWorkKey,
+    pub erogamescape_id: Option<i32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct WorkRegistrationCandidate {
     pub work_id: StrId<Work>,
@@ -32,10 +64,22 @@ pub trait WorkRepository {
         work_ids: Vec<StrId<Work>>,
         hidden: bool,
     ) -> Result<Vec<StrId<Work>>>;
-    async fn find_work_id_by_local_source(&mut self, source: &str) -> Result<Option<StrId<Work>>>;
-    async fn insert_local_source(&mut self, work_id: StrId<Work>, source: &str) -> Result<()>;
+    async fn local_registration_snapshot(
+        &mut self,
+        keys: &[(String, Option<i32>)],
+    ) -> Result<LocalRegistrationSnapshot>;
+    /// 同じトランザクション内で照合した作品・保存先・起動先を登録する。既存の行は上書きしない。
+    async fn insert_local_registrations(&mut self, rows: Vec<NewLocalRegistration>) -> Result<()>;
     async fn update_title(&mut self, work_id: StrId<Work>, title: &str) -> Result<()>;
     async fn list_local_registrations(&mut self) -> Result<Vec<LocalWorkRegistration>>;
+    /// 商品IDで現在の作品とカタログの紐付けを一括取得する。カテゴリ変更前の行も含む。
+    async fn find_store_registrations(
+        &mut self,
+        dmm_ids: Vec<String>,
+        dlsite_ids: Vec<String>,
+    ) -> Result<Vec<StoreRegistration>>;
+    /// トランザクション内で新規商品だけを一括登録する。キーが既存なら上書きせず失敗する。
+    async fn insert_store_works(&mut self, rows: Vec<NewStoreWork>) -> Result<()>;
     async fn find_registration_candidates(
         &mut self,
         erogamescape_id: i32,

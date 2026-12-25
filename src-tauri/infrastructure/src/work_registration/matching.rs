@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use domain::game_matcher::{
@@ -6,7 +7,7 @@ use domain::game_matcher::{
 use domain::repository::all_game_cache::AllGameCacheRepository;
 use domain::{
     repository::{
-        works::{WorkRegistrationCandidate, WorkRepository},
+        works::{NewStoreWork, WorkRegistrationCandidate, WorkRepository},
         RepositoriesExt,
     },
     service::work_registration::{UniqueWorkKey, WorkRegistrationRequest},
@@ -16,43 +17,172 @@ use domain::{
 
 use crate::heuristic_metadata_extractor::version_strings;
 
-pub(super) async fn infer_store_catalog_id(
-    repos: &impl RepositoriesExt,
-    request: &WorkRegistrationRequest,
-    owner: Option<&StrId<Work>>,
-    index: &mut Option<ScanTitleIndex>,
-) -> anyhow::Result<Option<i32>> {
-    if !request.keys.iter().any(|key| {
-        matches!(
-            key,
-            UniqueWorkKey::Dmm { .. } | UniqueWorkKey::Dlsite { .. }
-        )
-    }) || request
-        .keys
-        .iter()
-        .any(|key| matches!(key, UniqueWorkKey::ErogamescapeId(_)))
-    {
-        return Ok(None);
+/// トランザクション内で参照する商品と作品の対応。後続のリクエストにも直前の変更を反映する。
+#[derive(Default)]
+pub(super) struct StoreOwners {
+    dmm: HashMap<String, (StrId<Work>, UniqueWorkKey)>,
+    dlsite: HashMap<String, (StrId<Work>, UniqueWorkKey)>,
+    linked: HashMap<String, i32>,
+    unmapped_ids: HashSet<i32>,
+    pending: Vec<NewStoreWork>,
+}
+
+impl StoreOwners {
+    pub(super) async fn load(
+        repos: &impl RepositoriesExt,
+        requests: &[WorkRegistrationRequest],
+    ) -> anyhow::Result<(Self, Vec<Option<i32>>)> {
+        let mut owners = Self::default();
+        let mut dmm = Vec::new();
+        let mut dlsite = Vec::new();
+        for key in requests.iter().flat_map(|req| &req.keys) {
+            match key {
+                UniqueWorkKey::Dmm { store_id, .. } => dmm.push(store_id.clone()),
+                UniqueWorkKey::Dlsite { store_id, .. } => dlsite.push(store_id.clone()),
+                UniqueWorkKey::ErogamescapeId(_) => {}
+            }
+        }
+        for row in repos.work().find_store_registrations(dmm, dlsite).await? {
+            if let Some(id) = row.erogamescape_id {
+                owners.linked.insert(row.work_id.value.clone(), id);
+            }
+            owners.record(&row.key, &row.work_id);
+        }
+
+        // ストアにIDがなくても、タイトルから補った分を含めて照合候補を一括確認する。
+        let inferred = owners.infer_catalog_ids(repos, requests).await?;
+        if requests.len() > 1 {
+            let ids: Vec<_> = requests
+                .iter()
+                .zip(&inferred)
+                .filter(|(req, _)| owners.owner(req).is_none())
+                .filter_map(|(req, id)| catalog_id(req).or(*id))
+                .collect();
+            if !ids.is_empty() {
+                let mapped = repos.work().find_work_ids_by_erogamescape_ids(&ids).await?;
+                owners.unmapped_ids.extend(ids);
+                for (id, _) in mapped {
+                    owners.unmapped_ids.remove(&id);
+                }
+            }
+        }
+        Ok((owners, inferred))
     }
-    if let Some(id) = owner {
-        if repos
-            .work()
-            .find_details_by_work_id(id.clone())
-            .await?
-            .is_some_and(|work| work.erogamescape_id.is_some())
-        {
-            return Ok(None);
+
+    async fn infer_catalog_ids(
+        &self,
+        repos: &impl RepositoriesExt,
+        requests: &[WorkRegistrationRequest],
+    ) -> anyhow::Result<Vec<Option<i32>>> {
+        let titles: Vec<_> = requests
+            .iter()
+            .enumerate()
+            .filter(|(_, req)| {
+                !req.keys.is_empty()
+                    && catalog_id(req).is_none()
+                    && self.owner(req).and_then(|id| self.linked_id(id)).is_none()
+            })
+            .map(|(i, req)| (i, req.insert.title.clone()))
+            .collect();
+        let mut ids = vec![None; requests.len()];
+        if !titles.is_empty() {
+            let catalog = repos.all_game_cache().get_all().await?;
+            if !catalog.is_empty() {
+                ids = tokio::task::spawn_blocking(move || {
+                    let index =
+                        ScanTitleIndex::from_shared(std::sync::Arc::new(catalog), &IGNORE_GAME_ID);
+                    for (i, title) in titles {
+                        ids[i] = resolve_purchase_title(index.find(&title));
+                    }
+                    ids
+                })
+                .await?;
+            }
+        }
+        Ok(ids)
+    }
+
+    /// 単独の商品で既存作品との照合が不要な場合だけまとめる。後続のリクエストからは
+    /// 直ちに参照できるようにし、同一商品、同一カタログIDの再登場時には通常の照合に戻す。
+    pub(super) fn stage_new(&mut self, req: &WorkRegistrationRequest) -> Option<StrId<Work>> {
+        if req.insert.path.is_some() || req.insert.parent_pack_dmm_key.is_some() {
+            return None;
+        }
+        let key = match req.keys.as_slice() {
+            [key] => key,
+            [key, UniqueWorkKey::ErogamescapeId(_)] if self.has_no_candidates(req) => key,
+            _ => return None,
+        };
+        if matches!(key, UniqueWorkKey::ErogamescapeId(_)) || self.get(key).is_some() {
+            return None;
+        }
+        let id = StrId::new(uuid::Uuid::new_v4().to_string());
+        for key in &req.keys {
+            self.record(key, &id);
+        }
+        self.pending.push(NewStoreWork {
+            work: Work::new(id.clone(), req.insert.title.clone()),
+            key: key.clone(),
+            erogamescape_id: catalog_id(req),
+        });
+        Some(id)
+    }
+
+    pub(super) async fn flush(&mut self, repos: &impl RepositoriesExt) -> anyhow::Result<()> {
+        if !self.pending.is_empty() {
+            repos
+                .work()
+                .insert_store_works(std::mem::take(&mut self.pending))
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn get(&self, key: &UniqueWorkKey) -> Option<&(StrId<Work>, UniqueWorkKey)> {
+        match key {
+            UniqueWorkKey::Dmm { store_id, .. } => self.dmm.get(store_id),
+            UniqueWorkKey::Dlsite { store_id, .. } => self.dlsite.get(store_id),
+            UniqueWorkKey::ErogamescapeId(_) => None,
         }
     }
-    if index.is_none() {
-        *index = Some(ScanTitleIndex::new(
-            &repos.all_game_cache().get_all().await?,
-            &IGNORE_GAME_ID,
-        ));
+
+    pub(super) fn owner(&self, req: &WorkRegistrationRequest) -> Option<&StrId<Work>> {
+        req.keys
+            .iter()
+            .find_map(|key| self.get(key).map(|(id, _)| id))
     }
-    Ok(index
-        .as_ref()
-        .and_then(|index| resolve_purchase_title(index.find(&request.insert.title))))
+
+    pub(super) fn linked_id(&self, work: &StrId<Work>) -> Option<i32> {
+        self.linked.get(&work.value).copied()
+    }
+
+    pub(super) fn has_no_candidates(&self, req: &WorkRegistrationRequest) -> bool {
+        catalog_id(req).is_some_and(|id| self.unmapped_ids.contains(&id))
+    }
+
+    pub(super) fn record(&mut self, key: &UniqueWorkKey, work: &StrId<Work>) {
+        match key {
+            UniqueWorkKey::Dmm { store_id, .. } => {
+                self.dmm
+                    .insert(store_id.clone(), (work.clone(), key.clone()));
+            }
+            UniqueWorkKey::Dlsite { store_id, .. } => {
+                self.dlsite
+                    .insert(store_id.clone(), (work.clone(), key.clone()));
+            }
+            UniqueWorkKey::ErogamescapeId(id) => {
+                self.linked.insert(work.value.clone(), *id);
+                self.unmapped_ids.remove(id);
+            }
+        }
+    }
+}
+
+fn catalog_id(request: &WorkRegistrationRequest) -> Option<i32> {
+    request.keys.iter().find_map(|key| match key {
+        UniqueWorkKey::ErogamescapeId(id) => Some(*id),
+        _ => None,
+    })
 }
 
 pub(crate) fn local_match_score(store_title: &str, paths: &[Option<&str>]) -> u8 {
@@ -106,10 +236,7 @@ pub(super) async fn find_catalog_match(
     repos: &impl RepositoriesExt,
     request: &WorkRegistrationRequest,
 ) -> anyhow::Result<Option<StrId<Work>>> {
-    let Some(egs_id) = request.keys.iter().find_map(|key| match key {
-        UniqueWorkKey::ErogamescapeId(id) => Some(*id),
-        _ => None,
-    }) else {
+    let Some(egs_id) = catalog_id(request) else {
         return Ok(None);
     };
     let candidates = repos.work().find_registration_candidates(egs_id).await?;

@@ -1,9 +1,11 @@
+mod registrations;
 
 use domain::repository::work_lnk::{NewWorkLnk, WorkLnk as DomainWorkLnk, WorkLnkRepository};
 use domain::work_link_pending_exe::WorkLinkPendingExeRepository;
 use domain::{
     repository::works::{
-        DlsiteWorkRepository, DmmWorkRepository, WorkRegistrationCandidate, WorkRepository,
+        DlsiteWorkRepository, DmmWorkRepository, LocalRegistrationSnapshot, NewLocalRegistration,
+        NewStoreWork, StoreRegistration, WorkRegistrationCandidate, WorkRepository,
     },
     works::{
         DlsiteWork, DmmWork, NewDlsiteWork, NewDmmWork, NewWork, NewWorkLike, Work, WorkDetails,
@@ -127,46 +129,36 @@ impl WorkRepository for RepositoryImpl<Work> {
             })
             .await
     }
-    async fn find_work_id_by_local_source(
+    async fn local_registration_snapshot(
         &mut self,
-        source: &str,
-    ) -> anyhow::Result<Option<StrId<Work>>> {
-        let source = source.to_owned();
+        keys: &[(String, Option<i32>)],
+    ) -> anyhow::Result<LocalRegistrationSnapshot> {
+        if keys.is_empty() {
+            return Ok(LocalRegistrationSnapshot::default());
+        }
+        let sources =
+            serde_json::to_string(&keys.iter().map(|(path, _)| path).collect::<Vec<_>>())?;
+        let count = keys.len();
+        let catalog = keys.iter().filter_map(|(_, id)| *id).collect();
         self.executor
-            .with_conn(|conn| {
-                Box::pin(async move {
-                    let id: Option<(String,)> = sqlx::query_as(
-                        "SELECT work_id FROM work_local_sources WHERE source_path = ?",
-                    )
-                    .bind(source)
-                    .fetch_optional(conn)
-                    .await?;
-                    Ok(id.map(|(id,)| StrId::new(id)))
-                })
+            .with_conn(move |conn| {
+                Box::pin(registrations::local_snapshot(conn, sources, count, catalog))
             })
             .await
     }
-    async fn insert_local_source(
+
+    async fn insert_local_registrations(
         &mut self,
-        work_id: StrId<Work>,
-        source: &str,
+        rows: Vec<NewLocalRegistration>,
     ) -> anyhow::Result<()> {
-        let source = source.to_owned();
+        if rows.is_empty() {
+            return Ok(());
+        }
         self.executor
-            .with_conn(|conn| {
-                Box::pin(async move {
-                    sqlx::query(
-                        "INSERT INTO work_local_sources (source_path, work_id) VALUES (?, ?)",
-                    )
-                    .bind(source)
-                    .bind(work_id.value)
-                    .execute(conn)
-                    .await?;
-                    Ok(())
-                })
-            })
+            .with_conn(move |conn| Box::pin(registrations::insert_local(conn, rows)))
             .await
     }
+
     async fn list_local_registrations(
         &mut self,
     ) -> anyhow::Result<Vec<domain::repository::works::LocalWorkRegistration>> {
@@ -188,6 +180,53 @@ impl WorkRepository for RepositoryImpl<Work> {
             .collect())
     }
 
+    async fn find_store_registrations(
+        &mut self,
+        dmm_ids: Vec<String>,
+        dlsite_ids: Vec<String>,
+    ) -> anyhow::Result<Vec<StoreRegistration>> {
+        use domain::service::work_registration::UniqueWorkKey;
+
+        if dmm_ids.is_empty() && dlsite_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let dmm = serde_json::to_string(&dmm_ids)?;
+        let dlsite = serde_json::to_string(&dlsite_ids)?;
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    // DMM の subcategory は NOT NULL。両ストアで商品IDが同じ場合も別々に返す。
+                    let rows = query_as::<_, (String, String, Option<String>, String, Option<i32>)>(
+                "SELECT s.store_id, s.category, s.subcategory, s.work_id, m.erogamescape_id
+                 FROM dmm_works s LEFT JOIN work_erogamescape_map m ON m.work_id = s.work_id
+                 WHERE s.store_id IN (SELECT value FROM json_each(?))
+                 UNION ALL
+                 SELECT s.store_id, s.category, NULL, s.work_id, m.erogamescape_id
+                 FROM dlsite_works s LEFT JOIN work_erogamescape_map m ON m.work_id = s.work_id
+                 WHERE s.store_id IN (SELECT value FROM json_each(?))"
+            ).bind(dmm).bind(dlsite).fetch_all(conn).await?;
+                    Ok(rows
+                        .into_iter()
+                        .map(|(store_id, category, subcategory, id, erogamescape_id)| {
+                            StoreRegistration {
+                                key: match subcategory {
+                                    Some(subcategory) => UniqueWorkKey::Dmm {
+                                        store_id,
+                                        category,
+                                        subcategory,
+                                    },
+                                    None => UniqueWorkKey::Dlsite { store_id, category },
+                                },
+                                work_id: StrId::new(id),
+                                erogamescape_id,
+                            }
+                        })
+                        .collect())
+                })
+            })
+            .await
+    }
+
     async fn find_registration_candidates(
         &mut self,
         erogamescape_id: i32,
@@ -198,6 +237,15 @@ impl WorkRepository for RepositoryImpl<Work> {
             })
             .await
     }
+    async fn insert_store_works(&mut self, rows: Vec<NewStoreWork>) -> anyhow::Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.executor
+            .with_conn(move |conn| Box::pin(registrations::insert_store(conn, rows)))
+            .await
+    }
+
     async fn upsert(&mut self, new_work: &NewWork) -> anyhow::Result<StrId<Work>> {
         let title = new_work.title.clone();
         let work_id = uuid::Uuid::new_v4().to_string();

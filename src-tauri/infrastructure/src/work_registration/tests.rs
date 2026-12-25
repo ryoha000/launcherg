@@ -30,6 +30,90 @@ fn create_service(
 }
 
 #[tokio::test]
+async fn register_同じバッチの紐付けとカテゴリ更新を反映し他の作品のキーを奪わない() {
+    let db = TestDatabase::new().await.unwrap();
+    let service = create_service(&db);
+    let dmm = |category: &str| UniqueWorkKey::Dmm {
+        store_id: "same".into(),
+        category: category.into(),
+        subcategory: "pc".into(),
+    };
+    let dlsite = UniqueWorkKey::Dlsite {
+        store_id: "same".into(),
+        category: "dl".into(),
+    };
+    let other = UniqueWorkKey::Dlsite {
+        store_id: "other".into(),
+        category: "dl".into(),
+    };
+    let request = |keys| WorkRegistrationRequest {
+        keys,
+        insert: WorkInsert {
+            title: "同名の作品タイトル".into(),
+            path: None,
+            egs_info: None,
+            icon: None,
+            thumbnail: None,
+            parent_pack_dmm_key: None,
+        },
+    };
+    let rows = service
+        .register(vec![
+            request(vec![dmm("old"), UniqueWorkKey::ErogamescapeId(99)]),
+            request(vec![dlsite.clone(), UniqueWorkKey::ErogamescapeId(99)]),
+            request(vec![other.clone()]),
+            request(vec![dmm("new"), other.clone()]),
+            request(vec![other.clone(), UniqueWorkKey::ErogamescapeId(100)]),
+            request(vec![other.clone()]),
+        ])
+        .await
+        .unwrap();
+    for (index, owner, is_new) in [
+        (0, 0, true),
+        (1, 0, false),
+        (2, 2, true),
+        (3, 0, false),
+        (4, 2, false),
+        (5, 2, false),
+    ] {
+        assert_eq!(rows[index].work_id, rows[owner].work_id);
+        assert_eq!(rows[index].is_new_work, is_new);
+    }
+    assert_ne!(rows[0].work_id, rows[2].work_id);
+    assert_eq!(rows[3].resolved_keys, [dmm("new")]);
+    let a = service
+        .register(vec![
+            request(vec![dlsite]),
+            request(vec![dmm("new")]),
+            request(vec![other]),
+        ])
+        .await
+        .unwrap();
+    for (row, owner) in a.iter().zip([0, 0, 2]) {
+        assert_eq!(row.work_id, rows[owner].work_id);
+        assert!(!row.is_new_work);
+    }
+    let db_rows = db
+        .sqlite_repository()
+        .work()
+        .list_all_details()
+        .await
+        .unwrap();
+    assert_eq!(db_rows.len(), 2);
+    let first = db_rows.iter().find(|row| row.dmm.is_some()).unwrap();
+    assert_eq!(first.dmm.as_ref().unwrap().category, "new");
+    assert_eq!(first.erogamescape_id, Some(99));
+    assert_eq!(
+        db_rows
+            .iter()
+            .find(|row| row.dmm.is_none())
+            .unwrap()
+            .erogamescape_id,
+        Some(100)
+    );
+}
+
+#[tokio::test]
 async fn register_dmm商品idを優先し未連携の購入だけを同じ作品のまま補完する() {
     use domain::all_game_cache::NewAllGameCacheOne;
     use domain::game_matcher::Matcher;
@@ -85,12 +169,19 @@ async fn register_dmm商品idを優先し未連携の購入だけを同じ作品
             request("new", "新規作品 DL版", None),
             request("other", "ワンナイトアフター", None),
             request("exact", "新規作品", Some(77)),
+            // 先行リクエストの明示的な指定を、バッチ開始時の推定値で上書きしない。
+            request("exact", "新規作品", None),
+            request("alias", "新規作品 DL版", None),
         ])
         .await
         .unwrap();
     assert_eq!(synced[0].work_id, initial[0].work_id);
     assert!(!synced[0].is_new_work);
-    for (row, expected) in synced.iter().zip([41047, 12, 99, 77]) {
+    for (alias, original) in [(4, 3), (5, 1)] {
+        assert!(!synced[alias].is_new_work);
+        assert_eq!(synced[alias].work_id, synced[original].work_id);
+    }
+    for (row, expected) in synced.iter().zip([41047, 12, 99, 77, 77, 12]) {
         let work = repo
             .work()
             .find_details_by_work_id(row.work_id.clone())

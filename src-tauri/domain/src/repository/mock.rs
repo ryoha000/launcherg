@@ -117,31 +117,47 @@ impl crate::repository::works::WorkRepository for TestRepositories {
     ) -> anyhow::Result<()> {
         self.work.lock().await.update_title(work_id, title).await
     }
-    async fn find_work_id_by_local_source(
+    async fn local_registration_snapshot(
         &mut self,
-        source: &str,
-    ) -> anyhow::Result<Option<crate::StrId<crate::works::Work>>> {
+        keys: &[(String, Option<i32>)],
+    ) -> anyhow::Result<crate::repository::works::LocalRegistrationSnapshot> {
         self.work
             .lock()
             .await
-            .find_work_id_by_local_source(source)
+            .local_registration_snapshot(keys)
             .await
     }
-    async fn insert_local_source(
+    async fn insert_local_registrations(
         &mut self,
-        work_id: crate::StrId<crate::works::Work>,
-        source: &str,
+        rows: Vec<crate::repository::works::NewLocalRegistration>,
     ) -> anyhow::Result<()> {
         self.work
             .lock()
             .await
-            .insert_local_source(work_id, source)
+            .insert_local_registrations(rows)
             .await
     }
     async fn list_local_registrations(
         &mut self,
     ) -> anyhow::Result<Vec<crate::repository::works::LocalWorkRegistration>> {
         self.work.lock().await.list_local_registrations().await
+    }
+    async fn find_store_registrations(
+        &mut self,
+        dmm_ids: Vec<String>,
+        dlsite_ids: Vec<String>,
+    ) -> anyhow::Result<Vec<crate::repository::works::StoreRegistration>> {
+        self.work
+            .lock()
+            .await
+            .find_store_registrations(dmm_ids, dlsite_ids)
+            .await
+    }
+    async fn insert_store_works(
+        &mut self,
+        rows: Vec<crate::repository::works::NewStoreWork>,
+    ) -> anyhow::Result<()> {
+        self.work.lock().await.insert_store_works(rows).await
     }
     async fn find_registration_candidates(
         &mut self,

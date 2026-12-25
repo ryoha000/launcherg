@@ -1,4 +1,7 @@
 use super::*;
+use domain::repository::works::{
+    LocalRegistrationSnapshot, NewLocalRegistration, WorkRegistrationCandidate,
+};
 use domain::service::work_registration::LocalWorkRegistrationRequest;
 use matching::{best_match, local_match_score};
 
@@ -60,203 +63,195 @@ where
         if requests.is_empty() {
             return Ok(Vec::new());
         }
+        let mut keys = Vec::with_capacity(requests.len());
+        for req in &requests {
+            let source = domain::scan::local_path_key(Path::new(&req.source_path));
+            anyhow::ensure!(
+                !source.is_empty() && !req.insert.title.trim().is_empty(),
+                "保存先と作品名が必要です"
+            );
+            keys.push((source, req.egs_id));
+        }
         let resolver = self.resolver.clone();
         let windows = self.windows.clone();
         self.manager
             .run_in_transaction(move |repos| {
                 Box::pin(async move {
-                    let mut results = Vec::new();
-                    let mut links = Vec::new();
-                    for req in requests {
-                        let source = domain::scan::local_path_key(Path::new(&req.source_path));
-                        anyhow::ensure!(
-                            !source.is_empty() && !req.insert.title.trim().is_empty(),
-                            "保存先と作品名が必要です"
-                        );
-                        // 同時スキャン・同一バッチ内の重複も、トランザクション中に確認する。
-                        // 既存のローカル登録を見つけた場合は、推測・パス・画像を一切上書きしない。
-                        if let Some(work_id) =
-                            repos.work().find_work_id_by_local_source(&source).await?
-                        {
-                            results.push(WorkRegistrationResult {
-                                resolved_keys: Vec::new(),
-                                work_id,
-                                is_new_work: false,
-                            });
-                            continue;
-                        }
-                        let mut existing = None;
-                        let mut existing_has_local = false;
-                        if let Some(egs_id) = req.egs_id {
-                            let candidates =
-                                repos.work().find_registration_candidates(egs_id).await?;
-                            let launch_path = req.insert.path.as_ref().map(|path| match path {
-                                RegisterWorkPath::Exe { exe_path } => exe_path.as_str(),
-                                RegisterWorkPath::Lnk { lnk_path } => lnk_path.as_str(),
-                            });
-                            let req_paths = [Some(req.source_path.as_str()), launch_path];
-                            let store_only = best_match(&candidates, |candidate| {
-                                if candidate.has_store && !candidate.has_local {
-                                    local_match_score(&candidate.title, &req_paths)
-                                } else {
-                                    0
-                                }
-                            });
-                            let matched = store_only.or_else(|| {
-                                best_match(&candidates, |candidate| {
-                                    if candidate.has_local {
-                                        let candidate_paths = [
-                                            candidate.local_source.as_deref(),
-                                            candidate.install_path.as_deref(),
-                                        ];
-                                        local_match_score(&candidate.title, &req_paths).max(
-                                            local_match_score(&req.insert.title, &candidate_paths),
-                                        )
-                                    } else {
-                                        0
-                                    }
-                                })
-                            });
-                            if let Some(candidate) = matched {
-                                existing = Some(candidate.work_id.clone());
-                                existing_has_local = candidate.has_local;
-                            }
-                        }
-                        let is_new_work = existing.is_none();
-                        let work_id = match existing {
-                            Some(id) => id,
-                            None => {
-                                repos
-                                    .work()
-                                    .upsert(&domain::works::NewWork::new(req.insert.title.clone()))
-                                    .await?
-                            }
-                        };
-                        repos
-                            .work()
-                            .insert_local_source(work_id.clone(), &source)
-                            .await?;
-                        if existing_has_local {
-                            // すでにローカル登録済みの同一作品へ別パスを紐づける場合は、既存の起動先・画像を保持する。
-                            results.push(WorkRegistrationResult {
-                                resolved_keys: req
-                                    .egs_id
-                                    .map(|id| vec![UniqueWorkKey::ErogamescapeId(id)])
-                                    .unwrap_or_default(),
-                                work_id,
-                                is_new_work: false,
-                            });
-                            continue;
-                        }
-                        let mut resolved_keys = Vec::new();
-                        let mut catalog = HashMap::new();
-                        if let Some(id) = req.egs_id {
-                            if is_new_work {
-                                repos
-                                    .work()
-                                    .upsert_erogamescape_map(work_id.clone(), id)
-                                    .await?;
-                            }
-                            resolved_keys.push(UniqueWorkKey::ErogamescapeId(id));
-                            for game in repos.all_game_cache().get_by_ids(vec![id]).await? {
-                                catalog.insert(game.id, game);
-                            }
-                        }
-                        let mut original_path = source.clone();
-                        if let Some(path) = &req.insert.path {
-                            let link = match path {
-                                RegisterWorkPath::Lnk { lnk_path } => {
-                                    original_path = lnk_path.clone();
-                                    lnk_path.clone()
-                                }
-                                RegisterWorkPath::Exe { exe_path } => {
-                                    original_path = exe_path.clone();
-                                    let dst = resolver.lnk_new_path(&work_id.value);
-                                    if let Some(parent) = Path::new(&dst).parent() {
+                    // 同時スキャンの重複を避けるため、照合用の読み取りも登録と同じトランザクションで行う。
+                    let snapshot = repos.work().local_registration_snapshot(&keys).await?;
+                    let paths = resolver.clone();
+                    let batch = tokio::task::spawn_blocking(move || {
+                        prepare_local(requests, keys, snapshot, paths.as_ref())
+                    })
+                    .await?;
+                    repos.work().insert_local_registrations(batch.rows).await?;
+                    batch.images.enqueue(&repos, resolver).await?;
+                    if !batch.links.is_empty() {
+                        tokio::task::spawn_blocking(move || {
+                            let mut directories = std::collections::HashSet::new();
+                            for link in &batch.links {
+                                if let Some(parent) = Path::new(&link.dest_lnk_path).parent() {
+                                    if directories.insert(parent) {
                                         std::fs::create_dir_all(parent)?;
                                     }
-                                    links.push(CreateShortcutRequest {
-                                        target_path: exe_path.clone(),
-                                        dest_lnk_path: dst.clone(),
-                                        working_dir: Path::new(exe_path)
-                                            .parent()
-                                            .map(|p| p.display().to_string()),
-                                        arguments: None,
-                                        icon_path: None,
-                                    });
-                                    dst
-                                }
-                            };
-                            repos
-                                .work_lnk()
-                                .insert(&NewWorkLnk {
-                                    work_id: work_id.clone(),
-                                    lnk_path: link,
-                                })
-                                .await?;
-                        }
-                        // 起動先未選択でも、本体を置いているフォルダを記録してライブラリに残す。
-                        if Path::new(&original_path).exists() {
-                            repos
-                                .work()
-                                .update_install_by_work_id(
-                                    work_id.clone(),
-                                    chrono::Local::now(),
-                                    original_path,
-                                )
-                                .await?;
-                        }
-                        let image_req = WorkRegistrationRequest {
-                            keys: resolved_keys.clone(),
-                            insert: req.insert,
-                        };
-                        for (apply, dst, preprocess) in [
-                            (
-                                image_req.insert.icon.as_ref(),
-                                resolver.icon_png_path(&work_id.value),
-                                ImagePreprocess::ResizeAndCropSquare256,
-                            ),
-                            (
-                                image_req.insert.thumbnail.as_ref(),
-                                resolver.thumbnail_webp_path(&work_id.value),
-                                ImagePreprocess::ResizeForWidth400,
-                            ),
-                        ] {
-                            if let Some(apply) = apply {
-                                if should_apply_image(
-                                    apply.strategy.clone(),
-                                    is_new_work,
-                                    match preprocess {
-                                        ImagePreprocess::ResizeForWidth400 => {
-                                            Path::new(&resolver.thumbnail_path(&work_id.value))
-                                                .is_file()
-                                        }
-                                        _ => Path::new(&dst).exists(),
-                                    },
-                                ) {
-                                    if let Some((src, kind)) =
-                                        resolve_image_src(&image_req, apply, &catalog)
-                                    {
-                                        repos
-                                            .image_queue()
-                                            .enqueue(&src, kind, &dst, preprocess)
-                                            .await?;
-                                    }
                                 }
                             }
-                        }
-                        results.push(WorkRegistrationResult {
-                            resolved_keys,
-                            work_id,
-                            is_new_work,
-                        });
+                            windows.shell_link().create_bulk(batch.links)
+                        })
+                        .await??;
                     }
-                    if !links.is_empty() {
-                        windows.shell_link().create_bulk(links)?;
-                    }
-                    Ok(results)
+                    Ok(batch.results)
                 })
             })
             .await
     }
+}
+
+#[derive(Default)]
+struct LocalBatch {
+    rows: Vec<NewLocalRegistration>,
+    images: images::RegistrationImages,
+    links: Vec<CreateShortcutRequest>,
+    results: Vec<WorkRegistrationResult>,
+}
+
+fn match_local<'a>(
+    candidates: &'a [WorkRegistrationCandidate],
+    req: &LocalWorkRegistrationRequest,
+    launch_path: Option<&str>,
+) -> Option<&'a WorkRegistrationCandidate> {
+    let paths = [Some(req.source_path.as_str()), launch_path];
+    best_match(candidates, |candidate| {
+        if candidate.has_store && !candidate.has_local {
+            local_match_score(&candidate.title, &paths)
+        } else {
+            0
+        }
+    })
+    .or_else(|| {
+        best_match(candidates, |candidate| {
+            if candidate.has_local {
+                let existing = [
+                    candidate.local_source.as_deref(),
+                    candidate.install_path.as_deref(),
+                ];
+                local_match_score(&candidate.title, &paths)
+                    .max(local_match_score(&req.insert.title, &existing))
+            } else {
+                0
+            }
+        })
+    })
+}
+
+fn prepare_local(
+    requests: Vec<LocalWorkRegistrationRequest>,
+    keys: Vec<(String, Option<i32>)>,
+    mut snapshot: LocalRegistrationSnapshot,
+    resolver: &dyn SavePathResolver,
+) -> LocalBatch {
+    let mut batch = LocalBatch::default();
+    batch.results.reserve(requests.len());
+    for (req, (source, egs_id)) in requests.into_iter().zip(keys) {
+        // すでに登録された保存先なら、推測・起動先・画像を一切上書きしない。
+        if let Some(work_id) = snapshot.sources.get(&source) {
+            batch.results.push(WorkRegistrationResult {
+                resolved_keys: Vec::new(),
+                work_id: work_id.clone(),
+                is_new_work: false,
+            });
+            continue;
+        }
+        let launch_path = req.insert.path.as_ref().map(|path| match path {
+            RegisterWorkPath::Exe { exe_path } => exe_path.as_str(),
+            RegisterWorkPath::Lnk { lnk_path } => lnk_path.as_str(),
+        });
+        let matched = egs_id
+            .and_then(|id| snapshot.candidates.get(&id))
+            .and_then(|candidates| match_local(candidates, &req, launch_path));
+        let is_new_work = matched.is_none();
+        let has_local = matched.is_some_and(|row| row.has_local);
+        let work_id = matched
+            .map(|row| row.work_id.clone())
+            .unwrap_or_else(|| domain::StrId::new(uuid::Uuid::new_v4().to_string()));
+        let mut row = NewLocalRegistration {
+            work_id: work_id.clone(),
+            new_work: is_new_work.then(|| {
+                (
+                    domain::works::NewWork::new(req.insert.title.clone()),
+                    egs_id,
+                )
+            }),
+            source,
+            lnk_path: None,
+            install: None,
+        };
+        if !has_local {
+            let original = launch_path.unwrap_or(&row.source);
+            if Path::new(original).exists() {
+                row.install = Some((chrono::Local::now(), original.to_owned()));
+            }
+            row.lnk_path = match &req.insert.path {
+                Some(RegisterWorkPath::Lnk { lnk_path }) => Some(lnk_path.clone()),
+                Some(RegisterWorkPath::Exe { exe_path }) => {
+                    let dst = resolver.lnk_new_path(&work_id.value);
+                    batch.links.push(CreateShortcutRequest {
+                        target_path: exe_path.clone(),
+                        dest_lnk_path: dst.clone(),
+                        working_dir: Path::new(exe_path)
+                            .parent()
+                            .map(|p| p.display().to_string()),
+                        arguments: None,
+                        icon_path: None,
+                    });
+                    Some(dst)
+                }
+                None => None,
+            };
+        }
+
+        // 後続の照合には work_registration_candidates ビューと同じ最小の保存先を見せる。
+        snapshot.sources.insert(row.source.clone(), work_id.clone());
+        if let Some(id) = egs_id {
+            let candidates = snapshot.candidates.entry(id).or_default();
+            if let Some(candidate) = candidates.iter_mut().find(|c| c.work_id == work_id) {
+                candidate.has_local = true;
+                if candidate
+                    .local_source
+                    .as_ref()
+                    .is_none_or(|old| old > &row.source)
+                {
+                    candidate.local_source = Some(row.source.clone());
+                }
+                if let Some((_, path)) = &row.install {
+                    candidate.install_path = Some(path.clone());
+                }
+            } else {
+                candidates.push(WorkRegistrationCandidate {
+                    work_id: work_id.clone(),
+                    title: req.insert.title.clone(),
+                    has_store: false,
+                    has_local: true,
+                    local_source: Some(row.source.clone()),
+                    install_path: row.install.as_ref().map(|(_, path)| path.clone()),
+                });
+            }
+        }
+        let resolved_keys: Vec<_> = egs_id
+            .into_iter()
+            .map(UniqueWorkKey::ErogamescapeId)
+            .collect();
+        if !has_local {
+            batch
+                .images
+                .add(&work_id.value, &resolved_keys, req.insert, is_new_work);
+        }
+        batch.rows.push(row);
+        batch.results.push(WorkRegistrationResult {
+            resolved_keys,
+            work_id,
+            is_new_work,
+        });
+    }
+    batch
 }

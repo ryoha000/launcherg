@@ -12,6 +12,138 @@ use domain::repository::{
 use domain::works::{NewDlsiteWork, NewDmmWork, NewWork, NewWorkLike};
 
 #[tokio::test]
+async fn insert_store_works_商品と作品を一括で保存し衝突時には全件元に戻す() {
+    use crate::sqliterepository::sqliterepository::SqliteRepositoryManager;
+    use domain::repository::{manager::RepositoryManager, works::NewStoreWork};
+    use domain::service::work_registration::UniqueWorkKey;
+    use domain::{works::Work, StrId};
+    use std::sync::Arc;
+
+    let db = TestDatabase::new().await.unwrap();
+    let manager = SqliteRepositoryManager::new(Arc::new(db.pool.clone()));
+    let row = |id: &str, key: UniqueWorkKey, erogamescape_id| NewStoreWork {
+        work: Work::new(StrId::new(id.into()), format!("作品「{id}」\\\"")),
+        key,
+        erogamescape_id,
+    };
+    let dmm = |id: &str| UniqueWorkKey::Dmm {
+        store_id: id.into(),
+        category: "ゲーム".into(),
+        subcategory: "pc".into(),
+    };
+    let dlsite = UniqueWorkKey::Dlsite {
+        store_id: "同じID".into(),
+        category: "dl".into(),
+    };
+    struct Case {
+        rows: Vec<NewStoreWork>,
+        ok: bool,
+        count: usize,
+    }
+    for case in [
+        Case {
+            rows: vec![],
+            ok: true,
+            count: 0,
+        },
+        Case {
+            rows: vec![
+                row("a", dmm("同じID"), Some(42)),
+                row("b", dlsite.clone(), None),
+            ],
+            ok: true,
+            count: 2,
+        },
+        Case {
+            rows: vec![row("c", dmm("追加"), Some(77)), row("d", dlsite, Some(78))],
+            ok: false,
+            count: 2,
+        },
+        Case {
+            rows: vec![row("e", UniqueWorkKey::ErogamescapeId(79), None)],
+            ok: false,
+            count: 2,
+        },
+    ] {
+        let result = manager
+            .run_in_transaction(move |repos| {
+                Box::pin(async move { repos.work().insert_store_works(case.rows).await })
+            })
+            .await;
+        assert_eq!(result.is_ok(), case.ok);
+        let all = db
+            .sqlite_repository()
+            .work()
+            .list_all_details()
+            .await
+            .unwrap();
+        assert_eq!(all.len(), case.count);
+        if !all.is_empty() {
+            let a = all.iter().find(|item| item.work.id.value == "a").unwrap();
+            let b = all.iter().find(|item| item.work.id.value == "b").unwrap();
+            assert_eq!(a.work.title, "作品「a」\\\"");
+            assert_eq!(a.dmm.as_ref().unwrap().category, "ゲーム");
+            assert_eq!(a.dmm.as_ref().unwrap().subcategory, "pc");
+            assert_eq!(a.erogamescape_id, Some(42));
+            assert_eq!(b.dlsite.as_ref().unwrap().category, "dl");
+            assert_eq!(b.erogamescape_id, None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn find_store_registrations_同じ商品idのストアと連携状態を区別する() {
+    use domain::service::work_registration::UniqueWorkKey;
+    let db = TestDatabase::new().await.unwrap();
+    for statement in [
+        "INSERT INTO works(id, title) VALUES ('a','A'), ('b','B')",
+        "INSERT INTO work_erogamescape_map(work_id, erogamescape_id) VALUES ('a',7)",
+        "INSERT INTO dmm_works(work_id,store_id,category,subcategory) VALUES ('a','same','game','pc'), ('b','excluded','game','pc')",
+        "INSERT INTO dlsite_works(work_id,store_id,category) VALUES ('b','same','rpg')",
+    ] {
+        sqlx::query(statement).execute(&db.pool).await.unwrap();
+    }
+    let mut repo = db.sqlite_repository().work();
+    for (dmm, dlsite, count) in [
+        (vec![], vec![], 0),
+        (vec!["unknown"], vec!["same"], 1),
+        (vec!["same", "same"], vec![], 1),
+        (vec!["same"], vec!["same"], 2),
+    ] {
+        let rows = repo
+            .find_store_registrations(
+                dmm.into_iter().map(str::to_owned).collect(),
+                dlsite.into_iter().map(str::to_owned).collect(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), count);
+        for row in rows {
+            match row.key {
+                UniqueWorkKey::Dmm {
+                    store_id,
+                    category,
+                    subcategory,
+                } => {
+                    assert_eq!(
+                        (store_id.as_str(), category.as_str(), subcategory.as_str()),
+                        ("same", "game", "pc")
+                    );
+                    assert_eq!(row.work_id.value, "a");
+                    assert_eq!(row.erogamescape_id, Some(7));
+                }
+                UniqueWorkKey::Dlsite { store_id, category } => {
+                    assert_eq!((store_id.as_str(), category.as_str()), ("same", "rpg"));
+                    assert_eq!(row.work_id.value, "b");
+                    assert_eq!(row.erogamescape_id, None);
+                }
+                _ => panic!("商品以外のキー"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn list_catalog_thumbnail_sources_同じ作品情報の複数登録を保持して画像なしを省く() {
     let db = TestDatabase::new().await.unwrap();
     for statement in [
@@ -305,41 +437,130 @@ async fn set_hidden_再同期後も状態を保持し変更分だけを元に戻
 }
 
 #[tokio::test]
-async fn find_work_id_by_local_source_未登録と登録済みを区別する() {
+async fn local_registration_snapshot_対象だけを抽出し登録済みの保存先と同じカタログの別作品を区別する(
+) {
+    use domain::StrId;
     let db = TestDatabase::new().await.unwrap();
     let mut repo = db.sqlite_repository().work();
-    let id = repo
-        .upsert(&NewWork::new("ローカル作品".into()))
-        .await
-        .unwrap();
-    repo.insert_local_source(id.clone(), "c:\\games\\a")
-        .await
-        .unwrap();
-    for (source, expected) in [("c:\\games\\a", Some(id)), ("c:\\games\\b", None)] {
+    for statement in [
+        "INSERT INTO works(id,title) VALUES ('a','A'),('b','B'),('c','C')",
+        "INSERT INTO work_local_sources(source_path,work_id) VALUES ('dir-a','a'),('other','c')",
+        "INSERT INTO work_erogamescape_map(work_id,erogamescape_id) VALUES ('a',42),('b',42),('c',77)",
+        "INSERT INTO dmm_works(work_id,store_id,category,subcategory) VALUES ('b','product','game','pc')",
+    ] {
+        sqlx::query(statement).execute(&db.pool).await.unwrap();
+    }
+    struct Case {
+        keys: Vec<(String, Option<i32>)>,
+        sources: usize,
+        matches: usize,
+    }
+    for case in [
+        Case {
+            keys: vec![],
+            sources: 0,
+            matches: 0,
+        },
+        Case {
+            keys: vec![("dir-a".into(), None)],
+            sources: 1,
+            matches: 0,
+        },
+        Case {
+            keys: vec![("yet".into(), Some(1))],
+            sources: 0,
+            matches: 0,
+        },
+        Case {
+            keys: vec![("dir-a".into(), Some(42)), ("yet".into(), Some(42))],
+            sources: 1,
+            matches: 2,
+        },
+    ] {
+        let snapshot = repo.local_registration_snapshot(&case.keys).await.unwrap();
+        assert_eq!(snapshot.sources.len(), case.sources);
         assert_eq!(
-            repo.find_work_id_by_local_source(source).await.unwrap(),
-            expected
+            snapshot.candidates.values().map(Vec::len).sum::<usize>(),
+            case.matches
         );
+        if case.sources > 0 {
+            assert_eq!(snapshot.sources["dir-a"], StrId::new("a".to_owned()));
+        }
+        if case.matches > 0 {
+            let rows = &snapshot.candidates[&42];
+            assert!(rows
+                .iter()
+                .any(|row| row.has_store && !row.has_local && row.title == "B"));
+            assert!(rows.iter().any(|row| row.has_local
+                && !row.has_store
+                && row.local_source.as_deref() == Some("dir-a")));
+        }
     }
 }
 
 #[tokio::test]
-async fn insert_local_source_他作品への移動を拒否し削除時に追従する() {
+async fn insert_local_registrations_別作品への移動や起動先の衝突は全件戻し削除時に追従する() {
+    use crate::sqliterepository::sqliterepository::SqliteRepositoryManager;
+    use domain::{
+        repository::{manager::RepositoryManager, works::NewLocalRegistration},
+        StrId,
+    };
+    use std::sync::Arc;
     let db = TestDatabase::new().await.unwrap();
+    let manager = SqliteRepositoryManager::new(Arc::new(db.pool.clone()));
     let mut repo = db.sqlite_repository().work();
-    let first = repo.upsert(&NewWork::new("A".into())).await.unwrap();
-    let second = repo.upsert(&NewWork::new("B".into())).await.unwrap();
-    repo.insert_local_source(first.clone(), "source")
-        .await
-        .unwrap();
-    assert!(repo.insert_local_source(second, "source").await.is_err());
-    assert_eq!(repo.list_local_registrations().await.unwrap().len(), 1);
-    repo.delete(first).await.unwrap();
-    assert!(repo
-        .find_work_id_by_local_source("source")
-        .await
-        .unwrap()
-        .is_none());
+    let now = Local::now();
+    let row = |id: &str, source: &str, path: &str| NewLocalRegistration {
+        work_id: StrId::new(id.into()),
+        new_work: Some((NewWork::new(format!("作品 {id}")), Some(42))),
+        source: source.into(),
+        lnk_path: Some(path.into()),
+        install: Some((now, path.into())),
+    };
+    struct Case {
+        rows: Vec<NewLocalRegistration>,
+        expected: usize,
+        ok: bool,
+    }
+    for case in [
+        Case {
+            rows: vec![],
+            expected: 0,
+            ok: true,
+        },
+        Case {
+            rows: vec![row("a", "source", "日本語 A.lnk")],
+            expected: 1,
+            ok: true,
+        },
+        Case {
+            rows: vec![row("b", "other", "B.lnk"), row("c", "source", "C.lnk")],
+            expected: 1,
+            ok: false,
+        },
+        Case {
+            rows: vec![row("d", "other", "日本語 A.lnk")],
+            expected: 1,
+            ok: false,
+        },
+    ] {
+        let result = manager
+            .run_in_transaction(move |repos| {
+                Box::pin(async move { repos.work().insert_local_registrations(case.rows).await })
+            })
+            .await;
+        assert_eq!(result.is_ok(), case.ok);
+        let details = repo.list_all_details().await.unwrap();
+        assert_eq!(details.len(), case.expected);
+        if let Some(work) = details.first() {
+            assert_eq!(work.work.id.value, "a");
+            assert_eq!(work.install_at, Some(now));
+            assert_eq!(work.erogamescape_id, Some(42));
+            assert_eq!(work.original_path.as_deref(), Some("日本語 A.lnk"));
+        }
+    }
+    repo.delete(StrId::new("a".into())).await.unwrap();
+    assert!(repo.list_local_registrations().await.unwrap().is_empty());
 }
 
 #[tokio::test]

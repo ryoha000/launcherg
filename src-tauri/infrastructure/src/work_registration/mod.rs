@@ -1,10 +1,8 @@
-use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
 
 use domain::repository::{
-    all_game_cache::AllGameCacheRepository,
     erogamescape::ErogamescapeRepository,
     manager::RepositoryManager,
     save_image_queue::ImageSaveQueueRepository,
@@ -16,12 +14,13 @@ use domain::repository::{
 use domain::save_image_queue::{ImagePreprocess, ImageSrcType};
 use domain::service::save_path_resolver::SavePathResolver;
 use domain::service::work_registration::{
-    ImageApply, ImageSource, ImageStrategy, RegisterWorkPath, UniqueWorkKey,
-    WorkRegistrationRequest, WorkRegistrationResult, WorkRegistrationService,
+    RegisterWorkPath, UniqueWorkKey, WorkRegistrationRequest, WorkRegistrationResult,
+    WorkRegistrationService,
 };
 use domain::windows::shell_link::{CreateShortcutRequest, ShellLink as _};
 use domain::windows::WindowsExt;
 
+mod images;
 mod local;
 #[cfg(test)]
 mod local_test;
@@ -96,72 +95,43 @@ where
             .run_in_transaction(move |repos| {
                 let resolver = resolver.clone();
                 let windows = windows.clone();
-                let mut requests = requests;
                 Box::pin(async move {
-                    let mut egs_ids = requests
-                        .iter()
-                        .flat_map(|req| &req.keys)
-                        .filter_map(|key| match key {
-                            UniqueWorkKey::ErogamescapeId(id) => Some(*id),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    egs_ids.sort_unstable();
-                    egs_ids.dedup();
-                    let mut egs_to_agc = HashMap::new();
-                    if !egs_ids.is_empty() {
-                        for game in repos.all_game_cache().get_by_ids(egs_ids).await? {
-                            egs_to_agc.insert(game.id, game);
-                        }
-                    }
-                    let mut results = Vec::new();
+                    let (mut stores, inferred) =
+                        matching::StoreOwners::load(&repos, &requests).await?;
+                    let mut images = images::RegistrationImages::default();
+                    let mut infos = Vec::new();
+                    let mut results = Vec::with_capacity(requests.len());
                     let mut exe_reqs: Vec<CreateShortcutRequest> = Vec::new();
                     let mut to_insert_lnk: Vec<(domain::StrId<domain::works::Work>, String)> =
                         Vec::new();
 
-                    let mut title_index = None;
-                    for req in &mut requests {
-                        // 識別子の照合は書き込みと同じトランザクションで行う。
-                        let mut store_owners = Vec::with_capacity(req.keys.len());
-                        for key in &req.keys {
-                            let owner = match key {
-                                UniqueWorkKey::Dmm { store_id, .. } => repos
-                                    .dmm_work()
-                                    .find_by_store_id(store_id)
-                                    .await?
-                                    .map(|work| work.work_id),
-                                UniqueWorkKey::Dlsite { store_id, .. } => repos
-                                    .dlsite_work()
-                                    .find_by_store_id(store_id)
-                                    .await?
-                                    .map(|work| work.work_id),
-                                UniqueWorkKey::ErogamescapeId(_) => None,
-                            };
-                            store_owners.push(owner);
-                        }
-                        if let Some(id) = matching::infer_store_catalog_id(
-                            &repos,
-                            req,
-                            store_owners.iter().flatten().next(),
-                            &mut title_index,
-                        )
-                        .await?
-                        {
+                    let bulk = requests.len() > 1;
+                    for (mut req, inferred_id) in requests.into_iter().zip(inferred) {
+                        let owner = stores.owner(&req).cloned();
+                        let linked = owner.as_ref().and_then(|id| stores.linked_id(id)).is_some();
+                        if let Some(id) = inferred_id.filter(|_| !linked) {
                             req.keys.push(UniqueWorkKey::ErogamescapeId(id));
-                            store_owners.push(None);
-                            if let std::collections::hash_map::Entry::Vacant(entry) =
-                                egs_to_agc.entry(id)
-                            {
-                                if let Some(game) =
-                                    repos.all_game_cache().get_by_ids(vec![id]).await?.pop()
-                                {
-                                    entry.insert(game);
-                                }
-                            }
                         }
-                        let existing_work_id = match store_owners.iter().flatten().next() {
-                            Some(owner) => Some(owner.clone()),
-                            None => matching::find_catalog_match(&repos, req).await?,
+                        if let Some(info) = req.insert.egs_info.take() {
+                            infos.push(info);
+                        }
+                        if bulk {
+                            if let Some(work_id) = stores.stage_new(&req) {
+                                images.add(&work_id.value, &req.keys, req.insert, true);
+                                results.push(WorkRegistrationResult {
+                                    resolved_keys: req.keys,
+                                    work_id,
+                                    is_new_work: true,
+                                });
+                                continue;
+                            }
+                            // 次の照合で、同じバッチの新規商品も既存候補として扱えるようにする。
+                            stores.flush(&repos).await?;
+                        }
+                        let existing_work_id = match owner {
+                            Some(id) => Some(id),
+                            None if stores.has_no_candidates(&req) => None,
+                            None => matching::find_catalog_match(&repos, &req).await?,
                         };
 
                         // 新規 Work かどうかを判定（work_id 計算前に）
@@ -179,19 +149,25 @@ where
                         };
 
                         // 全 keys を順に処理してマッピングを挿入（非破壊）
-                        let mut resolved_keys = Vec::new();
-                        for (key, owner) in req.keys.iter().zip(store_owners) {
-                            if owner.is_some_and(|id| id != work_id) {
-                                continue;
+                        let mut resolved_keys = Vec::with_capacity(req.keys.len());
+                        for key in req.keys {
+                            if let Some((owner, stored_key)) = stores.get(&key) {
+                                if *owner != work_id {
+                                    continue;
+                                }
+                                if *stored_key == key {
+                                    resolved_keys.push(key);
+                                    continue;
+                                }
                             }
-                            match key {
+                            match &key {
                                 UniqueWorkKey::ErogamescapeId(id) => {
-                                    // EGS は常時追加（他Workに影響なし）
-                                    repos
-                                        .work()
-                                        .upsert_erogamescape_map(work_id.clone(), *id)
-                                        .await?;
-                                    resolved_keys.push(key.clone());
+                                    if stores.linked_id(&work_id) != Some(*id) {
+                                        repos
+                                            .work()
+                                            .upsert_erogamescape_map(work_id.clone(), *id)
+                                            .await?;
+                                    }
                                 }
                                 UniqueWorkKey::Dmm {
                                     store_id,
@@ -207,7 +183,6 @@ where
                                             work_id.clone(),
                                         ))
                                         .await?;
-                                    resolved_keys.push(key.clone());
                                 }
                                 UniqueWorkKey::Dlsite { store_id, category } => {
                                     let _ = repos
@@ -218,14 +193,10 @@ where
                                             work_id.clone(),
                                         ))
                                         .await?;
-                                    resolved_keys.push(key.clone());
                                 }
                             }
-                        }
-
-                        // EGS 情報の upsert
-                        if let Some(ref egs_info) = req.insert.egs_info {
-                            repos.erogamescape().upsert_information(egs_info).await?;
+                            stores.record(&key, &work_id);
+                            resolved_keys.push(key);
                         }
 
                         // パス登録（LNK/EXE）
@@ -290,77 +261,34 @@ where
                             }
                         }
 
-                        // アイコン処理
-                        if let Some(ref icon_apply) = req.insert.icon {
-                            let icon_dst = resolver.icon_png_path(&work_id.value);
-                            let icon_exists = Path::new(&icon_dst).exists();
-
-                            if should_apply_image(
-                                icon_apply.strategy.clone(),
-                                is_new_work,
-                                icon_exists,
-                            ) {
-                                if let Some((src_path, src_type)) =
-                                    resolve_image_src(req, icon_apply, &egs_to_agc)
-                                {
-                                    repos
-                                        .image_queue()
-                                        .enqueue(
-                                            &src_path,
-                                            src_type,
-                                            &icon_dst,
-                                            ImagePreprocess::ResizeAndCropSquare256,
-                                        )
-                                        .await?;
-                                }
-                            }
-                        }
-
-                        // サムネイル処理
-                        if let Some(ref thumb_apply) = req.insert.thumbnail {
-                            let thumb_dst = resolver.thumbnail_webp_path(&work_id.value);
-                            let thumb_exists =
-                                Path::new(&resolver.thumbnail_path(&work_id.value)).is_file();
-
-                            if should_apply_image(
-                                thumb_apply.strategy.clone(),
-                                is_new_work,
-                                thumb_exists,
-                            ) {
-                                if let Some((src_path, src_type)) =
-                                    resolve_image_src(req, thumb_apply, &egs_to_agc)
-                                {
-                                    repos
-                                        .image_queue()
-                                        .enqueue(
-                                            &src_path,
-                                            src_type,
-                                            &thumb_dst,
-                                            ImagePreprocess::ResizeForWidth400,
-                                        )
-                                        .await?;
-                                }
-                            }
-                        }
-
                         // 親パック関連付け
-                        if let Some(parent_pack_key) = req.insert.parent_pack_dmm_key.clone() {
+                        if let Some(parent_pack_key) = req.insert.parent_pack_dmm_key.take() {
                             repos
                                 .work_parent_packs()
                                 .add(work_id.clone(), parent_pack_key)
                                 .await?;
                         }
 
+                        images.add(&work_id.value, &resolved_keys, req.insert, is_new_work);
                         results.push(WorkRegistrationResult {
                             resolved_keys,
-                            work_id: work_id.clone(),
+                            work_id,
                             is_new_work,
                         });
                     }
 
+                    stores.flush(&repos).await?;
+
+                    // 作品照合には不要な付随情報は登録順を保ったまま最後に保存する。
+                    repos.erogamescape().upsert_information_batch(infos).await?;
+                    images.enqueue(&repos, resolver).await?;
+
                     // EXE の .lnk を一括作成
                     if !exe_reqs.is_empty() {
-                        windows.shell_link().create_bulk(exe_reqs)?;
+                        tokio::task::spawn_blocking(move || {
+                            windows.shell_link().create_bulk(exe_reqs)
+                        })
+                        .await??;
                     }
 
                     // work_lnk に登録
@@ -377,49 +305,6 @@ where
             .await?;
 
         Ok(results)
-    }
-}
-
-/// 画像適用の戦略に基づいて、適用すべきかどうかを判定する
-fn should_apply_image(strategy: ImageStrategy, is_new_work: bool, dst_exists: bool) -> bool {
-    match strategy {
-        ImageStrategy::Always => true,
-        ImageStrategy::OnlyIfNew => is_new_work,
-        ImageStrategy::OnlyIfMissing => !dst_exists,
-        ImageStrategy::Never => false,
-    }
-}
-
-/// 画像ソースを解決し、ソースパスとImageSrcTypeを返す
-fn resolve_image_src(
-    req: &WorkRegistrationRequest,
-    apply: &ImageApply,
-    egs_to_agc: &HashMap<i32, domain::all_game_cache::AllGameCacheOneWithThumbnailUrl>,
-) -> Option<(String, ImageSrcType)> {
-    match &apply.source {
-        ImageSource::FromUrl(url) => Some((url.clone(), ImageSrcType::Url)),
-        ImageSource::FromEgs => {
-            // EGS から取得（keys 内の EGS キーを探索）
-            let mut found_url = None;
-            for key in req.keys.iter() {
-                if let UniqueWorkKey::ErogamescapeId(id) = key {
-                    if let Some(gc) = egs_to_agc.get(id) {
-                        if !gc.thumbnail_url.is_empty() {
-                            found_url = Some(gc.thumbnail_url.clone());
-                            break;
-                        }
-                    }
-                }
-            }
-            found_url.map(|url| (url, ImageSrcType::Url))
-        }
-        ImageSource::FromPath(path) => {
-            let (src_path, src_type) = match path {
-                RegisterWorkPath::Lnk { lnk_path } => (lnk_path.clone(), ImageSrcType::Shortcut),
-                RegisterWorkPath::Exe { exe_path } => (exe_path.clone(), ImageSrcType::Exe),
-            };
-            Some((src_path, src_type))
-        }
     }
 }
 
