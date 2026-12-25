@@ -28,7 +28,7 @@
     <button
       class='rounded-full bg-transparent p-1 transition-all hover:bg-bg-button-hover'
       onclick={wrappedOnclick}
-      aria-label='Scroll search attributes'
+      aria-label={back ? '絞り込みを左にスクロール' : '絞り込みを右にスクロール'}
     >
       <div
         class='i-material-symbols-arrow-forward-ios-rounded h-4 w-4 color-text-primary'

@@ -143,6 +143,13 @@ impl domain::repository::RepositoriesExt for TestRepositories {
 
 #[cfg(test)]
 impl domain::repository::works::WorkRepository for TestRepositories {
+    async fn set_hidden(
+        &mut self,
+        work_ids: Vec<domain::StrId<domain::works::Work>>,
+        hidden: bool,
+    ) -> anyhow::Result<Vec<domain::StrId<domain::works::Work>>> {
+        self.work.lock().await.set_hidden(work_ids, hidden).await
+    }
     async fn update_title(
         &mut self,
         work_id: domain::StrId<domain::works::Work>,

@@ -103,6 +103,13 @@ impl crate::repository::RepositoriesExt for TestRepositories {
 }
 
 impl crate::repository::works::WorkRepository for TestRepositories {
+    async fn set_hidden(
+        &mut self,
+        work_ids: Vec<crate::StrId<crate::works::Work>>,
+        hidden: bool,
+    ) -> anyhow::Result<Vec<crate::StrId<crate::works::Work>>> {
+        self.work.lock().await.set_hidden(work_ids, hidden).await
+    }
     async fn update_title(
         &mut self,
         work_id: crate::StrId<crate::works::Work>,

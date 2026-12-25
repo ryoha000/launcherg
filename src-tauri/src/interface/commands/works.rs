@@ -114,6 +114,15 @@ pub async fn launch_work(
 }
 
 #[tauri::command]
+pub async fn set_works_hidden(
+    modules: State<'_, Arc<Modules>>,
+    work_ids: Vec<String>,
+    hidden: bool,
+) -> anyhow::Result<Vec<String>, CommandError> {
+    Ok(modules.work_use_case().set_hidden(work_ids, hidden).await?)
+}
+
+#[tauri::command]
 pub async fn update_work_like(
     modules: State<'_, Arc<Modules>>,
     work_id: String,

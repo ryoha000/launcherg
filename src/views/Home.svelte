@@ -13,21 +13,22 @@
 
   const memoRegex = /^smde_memo-(.+)$/
   const memoPromises = Promise.all(Object.keys(localStorage).map(v => v.match(memoRegex)?.[1] ?? '').filter(Boolean).map(v => commandGetWorkDetailsByWorkId(v)))
-  const { shown, order, attributes } = sidebarWorks
+  const { shown, order, attributes, hiddenOnly, scoped } = sidebarWorks
   const flattenShown = derived(shown, $shown => $shown.flatMap(v => v.elements))
-  const scrollKey = $derived(JSON.stringify([$query, $order, $attributes.filter(attr => attr.enabled).map(attr => attr.key)]))
+  const scopedIds = $derived(new Set($scoped.map(work => work.id)))
+  const scrollKey = $derived(JSON.stringify([$hiddenOnly, $query, $order, $attributes.filter(attr => attr.enabled).map(attr => attr.key)]))
 </script>
 <VirtualScroller className='p-8'>
   {#snippet topElement()}
     <div class='mb-6 space-y-6'>
       <div class='flex items-center justify-between gap-4'>
         <div>
-          <h1 class='text-(h2 text-primary) font-semibold'>ゲーム一覧</h1>
+          <h1 class='text-(h2 text-primary) font-semibold'>{$hiddenOnly ? '非表示のゲーム' : 'ゲーム一覧'}</h1>
           <p class='mt-1 text-(body2 text-secondary)'>
-            {#if $flattenShown.length < $sidebarWorks.length}
-              全{$sidebarWorks.length}本中{$flattenShown.length}本
+            {#if $flattenShown.length < $scoped.length}
+              全{$scoped.length}本中{$flattenShown.length}本
             {:else}
-              {$sidebarWorks.length}本のゲーム
+              {$scoped.length}本のゲーム
             {/if}
           </p>
         </div>
@@ -40,15 +41,23 @@
           <p class='text-(body text-secondary)'>インストール済みのゲームや、DMM/DLsiteで購入したゲームをLaunchergに追加できます。</p>
           <div class='flex justify-center'><Button text='最初のゲームを追加' leftIcon='i-material-symbols-add-rounded' onclick={() => gameAdd.set({})} /></div>
         </div>
+      {:else if !$scoped.length}
+        <p class='text-(body text-secondary)'>
+          {$hiddenOnly ? '非表示のゲームはありません。' : 'すべてのゲームが非表示です。'}
+          <button class='ml-2 bg-transparent text-text-secondary underline' onclick={() => $hiddenOnly = !$hiddenOnly}>
+            {$hiddenOnly ? 'ゲーム一覧に戻る' : '非表示のゲームを見る'}
+          </button>
+        </p>
       {:else if !$flattenShown.length}
         <p class='text-(body text-secondary)'>条件に一致するゲームがありません。</p>
       {/if}
       {#await memoPromises then details}
-        {#if details.some(Boolean)}
+        {@const memos = details.filter(detail => detail && scopedIds.has(detail.id))}
+        {#if memos.length}
           <details class='text-(body2 text-secondary)'>
             <summary class='cursor-pointer'>ゲームのメモ</summary>
             <div class='mt-2 flex flex-col gap-1'>
-              {#each details.filter(Boolean) as detail (detail!.id)}
+              {#each memos as detail (detail!.id)}
                 <a use:route href={`${buildPath(ROUTE_REGISTRY.find(r => r.kind === 'memos')!, detail!.id)}?${new URLSearchParams({ gamename: detail!.title })}`} class='text-text-link hover:underline'>{detail!.title}</a>
               {/each}
             </div>

@@ -22,6 +22,11 @@
     use:route
     class='block h-full w-full'
   >
+    {#if work.isHidden}
+      <span class='absolute right-2 top-2 rounded-full bg-bg-backdrop p-1.5 text-text-white' title='非表示'>
+        <span class='i-material-symbols-visibility-off-outline-rounded block h-4 w-4'></span>
+      </span>
+    {/if}
     {#if hasSizedThumbnail}
       <img
         decoding='async'

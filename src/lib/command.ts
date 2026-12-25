@@ -99,6 +99,10 @@ export async function commandUpsertErogamescapeInformation(details: Erogamescape
 
 // removed: commandGetAllElements
 
+export async function commandSetWorksHidden(workIds: string[], hidden: boolean) {
+  return await invoke<string[]>('set_works_hidden', { workIds, hidden })
+}
+
 export async function commandUpdateWorkLike(workId: string, isLike: boolean) {
   return await invoke<void>('update_work_like', { workId, isLike })
 }
@@ -249,7 +253,7 @@ export async function commandRemoveRegistryKeys() {
 }
 
 // WorkDetails
-export interface WorkDetailsVm { id: string, title: string, dmm?: { id: number, storeId: string, category: string, subcategory: string, parentPack?: { storeId: string, category: string, subcategory: string } | null }, dlsite?: { id: number, storeId: string, category: string }, erogamescapeId?: number | null, erogamescapeInformation?: { gamenameRuby: string, brandname: string, brandnameRuby: string, sellday: string, isNukige: boolean }, icon?: { path: string } | null, thumbnail?: { path: string, width?: number, height?: number } | null, latestDownloadPath?: { id: number, workId: string, downloadPath: string } | null, originalPath?: string | null, likeAt?: string | null, installAt?: string | null, lastPlayAt?: string | null, registeredAt?: string | null }
+export interface WorkDetailsVm { id: string, isHidden: boolean, title: string, dmm?: { id: number, storeId: string, category: string, subcategory: string, parentPack?: { storeId: string, category: string, subcategory: string } | null }, dlsite?: { id: number, storeId: string, category: string }, erogamescapeId?: number | null, erogamescapeInformation?: { gamenameRuby: string, brandname: string, brandnameRuby: string, sellday: string, isNukige: boolean }, icon?: { path: string } | null, thumbnail?: { path: string, width?: number, height?: number } | null, latestDownloadPath?: { id: number, workId: string, downloadPath: string } | null, originalPath?: string | null, likeAt?: string | null, installAt?: string | null, lastPlayAt?: string | null, registeredAt?: string | null }
 export async function commandGetWorkDetailsAll() {
   return await invoke<WorkDetailsVm[]>('get_work_details_all')
 }

@@ -26,6 +26,12 @@ pub struct WorkRegistrationCandidate {
 #[trait_variant::make(Send)]
 #[mockall::automock]
 pub trait WorkRepository {
+    /// 実際に表示状態が変わった作品のみを返す。
+    async fn set_hidden(
+        &mut self,
+        work_ids: Vec<StrId<Work>>,
+        hidden: bool,
+    ) -> Result<Vec<StrId<Work>>>;
     async fn find_work_id_by_local_source(&mut self, source: &str) -> Result<Option<StrId<Work>>>;
     async fn insert_local_source(&mut self, work_id: StrId<Work>, source: &str) -> Result<()>;
     async fn update_title(&mut self, work_id: StrId<Work>, title: &str) -> Result<()>;

@@ -20,6 +20,30 @@ use crate::sqliterepository::{
 };
 
 impl WorkRepository for RepositoryImpl<Work> {
+    async fn set_hidden(
+        &mut self,
+        work_ids: Vec<StrId<Work>>,
+        hidden: bool,
+    ) -> anyhow::Result<Vec<StrId<Work>>> {
+        let ids: Vec<_> = work_ids.into_iter().map(|id| id.value).collect();
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let changed: Vec<String> = sqlx::query_scalar(
+                        "UPDATE works SET is_hidden = ?1, updated_at = CURRENT_TIMESTAMP
+                         WHERE is_hidden <> ?1 AND id IN (SELECT value FROM json_each(?2))
+                         RETURNING id",
+                    )
+                    .bind(hidden)
+                    .bind(serde_json::to_string(&ids)?)
+                    .fetch_all(conn)
+                    .await?;
+                    Ok(changed.into_iter().map(StrId::new).collect())
+                })
+            })
+            .await
+    }
+
     async fn update_title(&mut self, work_id: StrId<Work>, title: &str) -> anyhow::Result<()> {
         let title = title.to_owned();
         self.executor
@@ -159,6 +183,7 @@ impl WorkRepository for RepositoryImpl<Work> {
                     SELECT 
                         w.id   as work_id,
                         w.title as work_title,
+                        w.is_hidden,
                         COALESCE(ce.created_at, w.created_at) as registered_at,
                         dw.id   as dmm_id,
                         dw.store_id as dmm_store_id,
@@ -250,6 +275,7 @@ impl WorkRepository for RepositoryImpl<Work> {
                     SELECT 
                         w.id   as work_id,
                         w.title as work_title,
+                        w.is_hidden,
                         COALESCE(ce.created_at, w.created_at) as registered_at,
                         dw.id   as dmm_id,
                         dw.store_id as dmm_store_id,

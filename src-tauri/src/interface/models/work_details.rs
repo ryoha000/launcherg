@@ -8,6 +8,7 @@ use crate::interface::models::parent_dmm_pack::DmmPackKeysVm;
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkDetailsVm {
+    pub is_hidden: bool,
     pub id: String,
     pub title: String,
     pub dmm: Option<DmmSideVm>,
@@ -96,6 +97,7 @@ impl WorkDetailsVm {
             legacy_resolver.thumbnail_png_path(&w.work.id.value),
         );
         WorkDetailsVm {
+            is_hidden: w.is_hidden,
             id: w.work.id.value.clone(),
             title: w.work.title,
             dmm: w.dmm.map(|d| DmmSideVm {

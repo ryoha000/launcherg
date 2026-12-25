@@ -61,6 +61,9 @@ pub struct NewWork {
 
 #[derive(new, Clone, Debug, Serialize, Deserialize)]
 pub struct WorkDetails {
+    #[new(default)]
+    #[serde(default)]
+    pub is_hidden: bool,
     pub work: Work,
     pub dmm: Option<DmmWork>,
     pub dlsite: Option<DlsiteWork>,

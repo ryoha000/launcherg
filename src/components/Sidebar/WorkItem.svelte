@@ -33,6 +33,7 @@
       onerror={() => failed = true}
     />{:else}<div class='h-10 w-10 flex shrink-0 items-center justify-center rounded bg-bg-secondary text-text-tertiary'><div class='i-material-symbols-sports-esports-outline-rounded h-6 w-6'></div></div>{/if}
     <div class='max-h-full text-(body text-primary) font-bold'>
+      {#if work.isHidden}<span class='i-material-symbols-visibility-off-outline-rounded mr-1 inline-block h-4 w-4 align-middle' title='非表示'></span>{/if}
       {work.title}
     </div>
   </a>

@@ -138,6 +138,19 @@ where
             .await
     }
 
+    pub async fn set_hidden(
+        &self,
+        work_ids: Vec<String>,
+        hidden: bool,
+    ) -> anyhow::Result<Vec<String>> {
+        let ids = work_ids.into_iter().map(domain::StrId::new).collect();
+        let changed = self
+            .manager
+            .run(|repos| Box::pin(async move { repos.work().set_hidden(ids, hidden).await }))
+            .await?;
+        Ok(changed.into_iter().map(|id| id.value).collect())
+    }
+
     pub async fn update_like(&self, work_id: String, is_like: bool) -> anyhow::Result<()> {
         let wid = domain::StrId::new(work_id);
         self.manager

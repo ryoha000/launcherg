@@ -23,6 +23,7 @@ pub struct WorkTable {
 
 #[derive(sqlx::FromRow, Clone)]
 pub struct WorkDetailsRow {
+    pub is_hidden: bool,
     pub work_id: String,
     pub work_title: String,
     pub registered_at: sqlx::types::chrono::NaiveDateTime,
@@ -69,6 +70,7 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
             Id, StrId,
         };
         let mut details = domain::works::WorkDetails {
+            is_hidden: r.is_hidden,
             work: Work {
                 id: StrId::new(r.work_id.clone()),
                 title: r.work_title.clone(),

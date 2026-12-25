@@ -18,6 +18,7 @@
     commandUpdateWorkLike,
   } from '@/lib/command'
   import { useUpdateWorkCatalogMutation } from '@/lib/data/queries/integrationActivity'
+  import { useSetWorksHiddenMutation } from '@/lib/data/queries/workDetails'
   import { useWorkLnkQuery } from '@/lib/data/queries/workLnk'
   import { sidebarWorks } from '@/store/sidebarWorks'
 
@@ -37,6 +38,7 @@
     sidebarWorks.updateLike(id, isLike)
   }
 
+  const visibility = useSetWorksHiddenMutation()
   const workLnkQuery = useWorkLnkQuery(id)
   const lnkPath = $derived($workLnkQuery.data?.[0]?.[1])
 
@@ -87,6 +89,8 @@
       {/snippet}
       {#snippet children({ close })}
         <SettingPopover
+          {workDetail}
+          onVisibilityChange={(workIds, hidden) => $visibility.mutate({ workIds, hidden })}
           onclose={() => close()}
           onselectChange={() => (isOpenImportManually = true)}
           onselectDelete={() => (isOpenDelete = true)}

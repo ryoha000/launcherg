@@ -32,6 +32,11 @@ const bootstrap = String.raw`
       case 'get_integration_activity': return structuredClone(f.activity);
       case 'get_storage_settings': return structuredClone(f.settings);
       case 'set_storage_settings': f.settings = args.settings; return structuredClone(f.settings);
+      case 'set_works_hidden': {
+        const changed = f.works.filter(work => args.workIds.includes(work.id) && !!work.isHidden !== args.hidden);
+        for (const work of changed) work.isHidden = args.hidden;
+        return changed.map(work => work.id);
+      }
       case 'get_work_details_all': return structuredClone(f.works);
       case 'get_work_details_by_work_id': return structuredClone(f.works.find(w => w.id === args.workId));
       case 'list_work_lnks': return f.ready ? [[1, 'C:\\Games\\game.lnk']] : [];
@@ -174,7 +179,7 @@ try {
   await optionsPanel.getByRole('button', { name: 'その他の情報' }).scrollIntoViewIfNeeded()
   assert.ok(await optionsPanel.evaluate(panel => panel.scrollTop > 0), 'メニュー内をスクロールして最後の項目を表示できる')
   await checkOptionsPanel(1280, 900, { above: false })
-  await optionsPanel.getByRole('button', { name: 'Close options' }).click()
+  await optionsPanel.getByRole('button', { name: '閉じる' }).click()
   await optionsPanel.waitFor({ state: 'detached' })
   await page.getByRole('button', { name: 'インストール', exact: true }).click()
   const destination = page.getByRole('textbox', { name: 'ゲームの保存先', exact: true })
@@ -328,6 +333,104 @@ try {
     assert.ok(icon.contrast >= 3, 'Tab icons must contrast against the actual tab background')
   }
   await page.screenshot({ animations: 'disabled', path: output + '/10-tab-icons.png' })
+  // セット購入の一括操作と、別画面へ移動した後の取り消しを検証する。
+  await page.evaluate(async () => {
+    const parentPack = { storeId: 'set', category: 'digital', subcategory: 'pcgame' }
+    window.fixture.works = Array.from({ length: 100 }, (_, i) => ({
+      id: 'pack-' + i, title: 'セット作品' + i, isHidden: false,
+      dmm: { id: i, storeId: 'item-' + i, category: 'digital', subcategory: 'pcgame', parentPack },
+    }))
+    const { sidebarWorks } = await import('/src/store/sidebarWorks.ts')
+    await sidebarWorks.refetch()
+    const { goto } = await import('/node_modules/.vite/deps/@mateothegreat_svelte5-router.js')
+    await goto('/works/pack-0?gamename=' + encodeURIComponent('セット作品0'))
+  })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const hiddenToggle = button('非表示')
+  const waitHidden = count => page.waitForFunction(n => window.fixture.works.filter(work => work.isHidden).length === n, count, { timeout: 5000 })
+  const checkChipContrast = async () => {
+    const contrast = await hiddenToggle.evaluate(button => {
+      const luminance = color => {
+        const rgb = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(n => n / 255).map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)
+        return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722
+      }
+      const fg = luminance(getComputedStyle(button).color)
+      const bg = luminance(getComputedStyle(button).backgroundColor)
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+    })
+    assert.ok(contrast >= 4.5, '非表示トグルのコントラストが不足しています ' + contrast)
+  }
+  const rightArrow = button('絞り込みを右にスクロール')
+  const leftArrow = button('絞り込みを左にスクロール')
+  await rightArrow.waitFor({ timeout: 3000 })
+  await leftArrow.waitFor({ state: 'detached' })
+  await page.evaluate(async () => {
+    const { showSidebar } = await import('/src/store/showSidebar.ts')
+    showSidebar.set(false)
+  })
+  await hiddenToggle.waitFor({ state: 'detached' })
+  await page.evaluate(async () => {
+    const { showSidebar } = await import('/src/store/showSidebar.ts')
+    showSidebar.set(true)
+  })
+  await rightArrow.click({ timeout: 3000 })
+  await leftArrow.waitFor({ timeout: 3000 })
+  await rightArrow.waitFor({ timeout: 3000 })
+  // 端数が出る表示倍率でも、右端のトグルを矢印で覆わない。
+  const filters = page.getByRole('group', { name: '絞り込み条件' })
+  for (const zoom of ['1.25', '1.5', '1']) {
+    await filters.evaluate((element, zoom) => {
+      element.style.zoom = zoom
+      element.scrollTo({ left: 0, behavior: 'instant' })
+    }, zoom)
+    await rightArrow.waitFor({ timeout: 3000 })
+    await leftArrow.waitFor({ state: 'detached', timeout: 3000 })
+    await filters.evaluate(element => element.scrollTo({ left: element.scrollWidth, behavior: 'instant' }))
+    await rightArrow.waitFor({ state: 'detached', timeout: 3000 })
+    await leftArrow.waitFor()
+    assert.equal(await hiddenToggle.getAttribute('aria-pressed'), 'false')
+  }
+  await checkChipContrast()
+  await optionsButton.click()
+  await button('同じセットの100本を非表示にする').waitFor()
+  await page.screenshot({ animations: 'disabled', path: output + '/11-hide-pack.png' })
+  const detailPositions = () => Promise.all([workPositions(), button('プレイ').boundingBox(), optionsButton.boundingBox()])
+  const beforePackHide = await detailPositions()
+  await button('同じセットの100本を非表示にする').click()
+  await waitHidden(100)
+  await button('元に戻す').waitFor()
+  assert.deepEqual(await detailPositions(), beforePackHide, 'セットを非表示にしても操作ボタンと作品情報を動かさない')
+  await hiddenToggle.click()
+  await page.getByRole('link', { name: /launcherg icon/i }).click()
+  await page.getByRole('heading', { name: '非表示のゲーム' }).waitFor()
+  await page.screenshot({ animations: 'disabled', path: output + '/12-hidden.png' })
+  await button('元に戻す').click()
+  await page.getByText('非表示のゲームはありません。', { exact: false }).waitFor()
+  await checkChipContrast()
+  await leftArrow.waitFor({ state: 'detached', timeout: 3000 })
+  await rightArrow.waitFor()
+  assert.equal(await hiddenToggle.getAttribute('aria-pressed'), 'true')
+  assert.equal(await button('ゲームの表示範囲').count(), 0)
+  await hiddenToggle.click()
+  await page.getByRole('heading', { name: 'ゲーム一覧' }).waitFor()
+  await page.locator('.backface-hidden').getByRole('link', { name: 'セット作品0', exact: true }).click()
+  await optionsButton.click()
+  const beforeSingleHide = await detailPositions()
+  await button('このゲームを非表示にする').click()
+  await waitHidden(1)
+  await optionsButton.click()
+  await button('このゲームの非表示を解除する').waitFor()
+  assert.deepEqual(await detailPositions(), beforeSingleHide, '単体を非表示にしても操作ボタンと作品情報を動かさない')
+  await button('同じセットの99本を非表示にする').click()
+  await waitHidden(100)
+  await page.locator('.toastify.on').getByRole('button', { name: '元に戻す' }).click()
+  await waitHidden(1)
+  await optionsButton.click()
+  await button('同じセットの1本の非表示を解除する').click()
+  await waitHidden(0)
+  await optionsButton.click()
+  await button('このゲームを非表示にする').waitFor()
+  assert.deepEqual(await detailPositions(), beforeSingleHide, '非表示を解除しても操作ボタンと作品情報を動かさない')
   assert.deepEqual(errors, [])
   console.log('PASS: empty library → unified add → one shared extension setup → both stores; install destination → waiting → progress → failure/retry → playable; implemented settings only; all tab icons rendered with sufficient contrast')
   console.log('Screenshots: ' + output)

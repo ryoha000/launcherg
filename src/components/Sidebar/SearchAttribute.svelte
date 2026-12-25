@@ -1,31 +1,24 @@
 <script lang='ts'>
-  import type { Attribute } from '@/components/Sidebar/searchAttributes'
-  import {
-
-    ATTRIBUTE_LABELS,
-  } from '@/components/Sidebar/searchAttributes'
-
   interface Props {
-    attribute: Attribute
-    onclick?: (e: Event) => void
+    label: string
+    enabled: boolean
+    onclick: () => void
   }
 
-  const { attribute, onclick }: Props = $props()
+  const { label, enabled, onclick }: Props = $props()
 </script>
 
 <button
-  class='border border-(border-primary solid) rounded-2xl p-(x-4 y-1) transition-all hover:(border-border-button-hover)'
-  class:bg-transparent={!attribute.enabled}
-  class:hover:bg-bg-button-hover={!attribute.enabled}
-  class:bg-text-primary={attribute.enabled}
-  class:hover:bg-text-secondary={attribute.enabled}
+  class='shrink-0 whitespace-nowrap border border-(border-primary solid) rounded-2xl p-(x-4 y-1) text-body3 font-medium transition-colors hover:border-border-button-hover'
+  class:bg-bg-primary={!enabled}
+  class:text-text-primary={!enabled}
+  class:hover:bg-bg-button-hover={!enabled}
+  class:hover:text-text-secondary={!enabled}
+  class:bg-text-primary={enabled}
+  class:text-bg-primary={enabled}
+  class:hover:bg-text-secondary={enabled}
+  aria-pressed={enabled}
   {onclick}
 >
-  <div
-    class='whitespace-nowrap text-(body3) font-medium'
-    class:text-text-primary={!attribute.enabled}
-    class:text-bg-primary={attribute.enabled}
-  >
-    {ATTRIBUTE_LABELS[attribute.key]}
-  </div>
+  {label}
 </button>

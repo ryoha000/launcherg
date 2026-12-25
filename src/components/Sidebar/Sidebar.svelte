@@ -29,7 +29,7 @@
       >
         <Header />
         <SubHeader />
-        <div class='mt-2 w-full px-2'>
+        <div class='mt-2 min-w-0 w-full px-2'>
           <Search
             bind:query={$query}
             bind:order={$order}

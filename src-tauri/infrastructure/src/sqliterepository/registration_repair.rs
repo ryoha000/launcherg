@@ -354,6 +354,7 @@ async fn merge_work_registration(
             created_at = min(created_at, excluded.created_at),
             updated_at = max(updated_at, excluded.updated_at)",
         "UPDATE works SET
+            is_hidden = max(is_hidden, (SELECT is_hidden FROM works WHERE id = ?2)),
             created_at = min(created_at, (SELECT created_at FROM works WHERE id = ?2))
          WHERE id = ?1",
     ] {

@@ -12,6 +12,77 @@ use domain::repository::{
 use domain::works::{NewDlsiteWork, NewDmmWork, NewWork, NewWorkLike};
 
 #[tokio::test]
+async fn set_hidden_再同期後も状態を保持し変更分だけを元に戻せる() {
+    struct Case {
+        targets: Vec<usize>,
+        hidden: bool,
+        changed: Vec<usize>,
+        expected: [bool; 3],
+    }
+
+    // Arrange
+    let db = TestDatabase::new().await.unwrap();
+    let repos = db.sqlite_repository();
+    let mut repo = repos.work();
+    let mut ids = Vec::new();
+    for title in ["A", "B", "C"] {
+        ids.push(repo.upsert(&NewWork::new(title.into())).await.unwrap());
+    }
+    let store = NewDmmWork::new(
+        "store-id".into(),
+        "digital".into(),
+        "pcgame".into(),
+        ids[0].clone(),
+    );
+    repos.dmm_work().upsert(&store).await.unwrap();
+    let cases = [
+        Case {
+            targets: vec![],
+            hidden: true,
+            changed: vec![],
+            expected: [false, false, false],
+        },
+        Case {
+            targets: vec![0],
+            hidden: true,
+            changed: vec![0],
+            expected: [true, false, false],
+        },
+        Case {
+            targets: vec![0, 1, 1, 2],
+            hidden: true,
+            changed: vec![1, 2],
+            expected: [true, true, true],
+        },
+        Case {
+            targets: vec![1, 2],
+            hidden: false,
+            changed: vec![1, 2],
+            expected: [true, false, false],
+        },
+    ];
+    for case in cases {
+        // Act
+        let targets = case.targets.iter().map(|&i| ids[i].clone()).collect();
+        let changed = repo.set_hidden(targets, case.hidden).await.unwrap();
+        repos.dmm_work().upsert(&store).await.unwrap();
+        let all = repo.list_all_details().await.unwrap();
+
+        // Assert
+        assert_eq!(changed.len(), case.changed.len());
+        for i in case.changed {
+            assert!(changed.contains(&ids[i]));
+        }
+        for (id, expected) in ids.iter().zip(case.expected) {
+            let row = all.iter().find(|row| row.work.id == *id).unwrap();
+            assert_eq!(row.is_hidden, expected);
+            let detail = repo.find_details_by_work_id(id.clone()).await.unwrap().unwrap();
+            assert_eq!(detail.is_hidden, expected);
+        }
+    }
+}
+
+#[tokio::test]
 async fn find_work_id_by_local_source_未登録と登録済みを区別する() {
     let db = TestDatabase::new().await.unwrap();
     let mut repo = db.sqlite_repository().work();

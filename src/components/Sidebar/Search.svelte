@@ -3,12 +3,15 @@
   import type { SortOrder } from '@/components/Sidebar/sort'
   import { createEventDispatcher } from 'svelte'
   import SearchAttribute from '@/components/Sidebar/SearchAttribute.svelte'
+  import { ATTRIBUTE_LABELS } from '@/components/Sidebar/searchAttributes'
   import SearchAttrributeControl from '@/components/Sidebar/SearchAttrributeControl.svelte'
   import SearchInput from '@/components/Sidebar/SearchInput.svelte'
   import SortPopover from '@/components/Sidebar/SortPopover.svelte'
   import APopover from '@/components/UI/APopover.svelte'
   import ButtonBase from '@/components/UI/ButtonBase.svelte'
-  import ScrollableHorizontal from '@/components/UI/ScrollableHorizontal.svelte'
+  import { sidebarWorks } from '@/store/sidebarWorks'
+
+  const { hiddenOnly } = sidebarWorks
 
   interface Props {
     query: string
@@ -22,21 +25,18 @@
     toggleAttributeEnabled: { key: AttributeKey }
   }>()
 
-  let isShowBack = $state(false)
-  let isShowForward = $state(true)
-  const onScroll = (e: Event) => {
-    const element = e.target as HTMLElement
-    const rect = element.getBoundingClientRect()
-    const width = element.scrollWidth
+  let scrollable: HTMLDivElement
+  let viewportWidth = $state(0)
+  let contentWidth = $state(0)
+  let scrollLeft = $state(0)
+  // 表示倍率によってスクロール位置に小数が残るため、1px 以内は端として扱う。
+  const isShowBack = $derived(scrollLeft > 1)
+  const isShowForward = $derived(contentWidth - viewportWidth - scrollLeft > 1)
 
-    const left = element.scrollLeft
-    const right = width - rect.width - left
-
-    isShowBack = left > 0
-    isShowForward = right > 0
+  function scrollByWheel(event: WheelEvent) {
+    if (!event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX))
+      scrollable.scrollBy({ left: event.deltaY * 5, behavior: 'smooth' })
   }
-
-  let scrollable: ScrollableHorizontal | undefined = $state()
 </script>
 
 <div class='w-full space-y-1'>
@@ -70,31 +70,49 @@
       {/snippet}
     </APopover>
   </div>
-  <div class='hide-scrollbar relative'>
-    <ScrollableHorizontal
-      onscroll={onScroll}
+  <div class='relative min-w-0' onwheel={scrollByWheel}>
+    <div
       bind:this={scrollable}
+      bind:clientWidth={viewportWidth}
+      class='[scrollbar-width:none] w-full overflow-x-auto'
+      role='group'
+      aria-label='絞り込み条件'
+      onscroll={() => scrollLeft = scrollable.scrollLeft}
     >
-      <div class='flex items-center gap-2 pb-1'>
+      <div bind:clientWidth={contentWidth} class='w-max flex items-center gap-2 pb-1'>
+        {#if $hiddenOnly}
+          <SearchAttribute label='非表示' enabled onclick={() => $hiddenOnly = false} />
+        {/if}
         {#each attributes as attribute (attribute.key)}
           <SearchAttribute
-            {attribute}
+            label={ATTRIBUTE_LABELS[attribute.key]}
+            enabled={attribute.enabled}
             onclick={() =>
               dispatcher('toggleAttributeEnabled', { key: attribute.key })}
           />
         {/each}
+        {#if !$hiddenOnly}
+          <SearchAttribute
+            label='非表示'
+            enabled={false}
+            onclick={() => {
+              $hiddenOnly = true
+              scrollable.scrollTo({ left: 0, behavior: 'smooth' })
+            }}
+          />
+        {/if}
       </div>
-    </ScrollableHorizontal>
+    </div>
     <SearchAttrributeControl
       appendClass='left-0'
       back
       show={isShowBack}
-      onclick={() => scrollable?.scrollBy({ left: -100, behavior: 'smooth' })}
+      onclick={() => scrollable.scrollBy({ left: -100, behavior: 'smooth' })}
     />
     <SearchAttrributeControl
       appendClass='right-0'
       show={isShowForward}
-      onclick={() => scrollable?.scrollBy({ left: 100, behavior: 'smooth' })}
+      onclick={() => scrollable.scrollBy({ left: 100, behavior: 'smooth' })}
     />
   </div>
 </div>
