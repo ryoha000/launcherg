@@ -1,5 +1,4 @@
 <script lang='ts'>
-  import { onMount } from 'svelte'
   import { fly } from 'svelte/transition'
   import Header from '@/components/Sidebar/Header.svelte'
   import MinimalSidebar from '@/components/Sidebar/MinimalSidebar.svelte'
@@ -9,10 +8,6 @@
   import { query } from '@/store/query'
   import { showSidebar } from '@/store/showSidebar'
   import { sidebarWorks } from '@/store/sidebarWorks'
-
-  onMount(async () => {
-    await sidebarWorks.refetch()
-  })
 
   const { shown, order, attributes, toggleEnable } = sidebarWorks
 </script>

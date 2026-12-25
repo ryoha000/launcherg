@@ -26,8 +26,8 @@ describe('sidebar search attributes', () => {
 
   it('dmm / dlsite / インストール済みで絞り込める', () => {
     const items: SidebarWorkItem[] = [
-      { id: '1', title: 'A', dmm: { id: 1, storeId: 'a', category: 'pcgame' } },
-      { id: '2', title: 'B', dlsite: { id: 2, storeId: 'b', category: 'doujin' } },
+      { id: '1', title: 'A', dmm: { storeId: 'a' } },
+      { id: '2', title: 'B', dlsite: { storeId: 'b' } },
       { id: '3', title: 'C', installAt: '2024-01-01' },
       { id: '4', title: 'D' },
     ]

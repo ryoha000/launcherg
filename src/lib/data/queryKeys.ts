@@ -1,6 +1,7 @@
 export const queryKeys = {
   gameCandidates: { byPath: (path: string) => ['gameCandidates', path] as const },
   integrationActivity: { all: () => ['integrationActivity'] as const },
+  workList: { all: () => ['workList'] as const },
   workDetails: {
     all: () => ['workDetails'] as const,
     byId: (id: string) => ['workDetails', id] as const,

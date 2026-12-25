@@ -37,7 +37,21 @@ const bootstrap = String.raw`
         for (const work of changed) work.isHidden = args.hidden;
         return changed.map(work => work.id);
       }
-      case 'get_work_details_all': return structuredClone(f.works);
+      case 'get_work_list': return {
+        items: structuredClone(f.works.map(work => {
+          const info = work.erogamescapeInformation;
+          return [
+            work.id, work.title, !!work.isHidden, !!work.latestDownloadPath?.downloadPath,
+            work.registeredAt ?? '2025-01-01 00:00:00', work.dmm ?? null, work.dlsite ?? null,
+            work.erogamescapeId ?? null, info?.gamenameRuby ?? null, info?.brandname ?? null,
+            info?.brandnameRuby ?? null, info?.sellday ?? null, info?.isNukige ?? null,
+            work.likeAt ?? null, work.installAt ?? null, work.lastPlayAt ?? null,
+            null, null, null, null,
+          ];
+        })),
+        icons: [],
+        thumbnails: [],
+      };
       case 'get_work_details_by_work_id': return structuredClone(f.works.find(w => w.id === args.workId));
       case 'list_work_lnks': return f.ready ? [[1, 'C:\\Games\\game.lnk']] : [];
       case 'get_work_paths': return { lnks: [] };

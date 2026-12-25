@@ -13,14 +13,10 @@
   import PlayButton from '@/components/Work/PlayButton.svelte'
   import SettingPopover from '@/components/Work/SettingPopover.svelte'
 
-  import {
-    commandOpenFolder,
-    commandUpdateWorkLike,
-  } from '@/lib/command'
+  import { commandOpenFolder } from '@/lib/command'
   import { useUpdateWorkCatalogMutation } from '@/lib/data/queries/integrationActivity'
-  import { useSetWorksHiddenMutation } from '@/lib/data/queries/workDetails'
+  import { useSetWorksHiddenMutation, useUpdateWorkLikeMutation } from '@/lib/data/queries/workDetails'
   import { useWorkLnkQuery } from '@/lib/data/queries/workLnk'
-  import { sidebarWorks } from '@/store/sidebarWorks'
 
   interface Props {
     workDetail: WorkDetailsVm
@@ -30,12 +26,10 @@
 
   const { workDetail, id, autoPlay = false }: Props = $props()
 
-  let isLike = $state(!!workDetail.likeAt)
-
-  const toggleLike = async () => {
-    await commandUpdateWorkLike(workDetail.id, !isLike)
-    isLike = !isLike
-    sidebarWorks.updateLike(id, isLike)
+  const isLike = $derived(!!workDetail.likeAt)
+  const favorite = useUpdateWorkLikeMutation()
+  const toggleLike = () => {
+    get(favorite).mutate({ workId: workDetail.id, isLike: !isLike })
   }
 
   const visibility = useSetWorksHiddenMutation()
@@ -81,6 +75,8 @@
       icon={isLike
         ? 'i-material-symbols-favorite-rounded'
         : 'i-material-symbols-favorite-outline-rounded'}
+      ariaLabel={isLike ? 'お気に入りから外す' : 'お気に入りに追加'}
+      disabled={$favorite.isPending}
       onclick={toggleLike}
     />
     <APopover align='end'>

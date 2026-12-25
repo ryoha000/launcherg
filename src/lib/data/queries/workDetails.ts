@@ -1,12 +1,26 @@
 import type { WorkDetailsVm } from '@/lib/command'
 import { createMutation, createQuery } from '@tanstack/svelte-query'
 import { derived, get } from 'svelte/store'
-import { commandGetWorkDetailsAll, commandGetWorkDetailsByWorkId, commandGetWorkOriginalImage, commandSetWorksHidden } from '@/lib/command'
+import { commandGetWorkDetailsByWorkId, commandGetWorkOriginalImage, commandSetWorksHidden, commandUpdateWorkLike } from '@/lib/command'
 import { queryClient } from '@/lib/data/queryClient'
 import { queryKeys } from '@/lib/data/queryKeys'
 import { showErrorToast, showInfoToast, showUndoToast } from '@/lib/toast'
 import { sidebarWorks } from '@/store/sidebarWorks'
 import { works } from '@/store/works'
+
+export function useUpdateWorkLikeMutation() {
+  return createMutation<void, Error, { workId: string, isLike: boolean }>({
+    mutationFn: ({ workId, isLike }) => commandUpdateWorkLike(workId, isLike),
+    networkMode: 'always',
+    onSuccess: (_, { workId, isLike }) => {
+      const likeAt = isLike ? new Date().toISOString() : null
+      sidebarWorks.setLike(workId, likeAt)
+      queryClient.setQueryData<WorkDetailsVm | null>(queryKeys.workDetails.byId(workId), item =>
+        item ? { ...item, likeAt } : item)
+    },
+    onError: () => showErrorToast('お気に入りを変更できませんでした'),
+  })
+}
 
 interface VisibilityChange {
   workIds: string[]
@@ -22,8 +36,6 @@ export function useSetWorksHiddenMutation() {
     onSuccess: (changed, { workIds, hidden, undo }) => {
       const ids = new Set(workIds)
       sidebarWorks.setHidden(ids, hidden)
-      queryClient.setQueryData<WorkDetailsVm[]>(queryKeys.workDetails.all(), items =>
-        items?.map(item => ids.has(item.id) ? { ...item, isHidden: hidden } : item))
       for (const id of ids) {
         queryClient.setQueryData<WorkDetailsVm | null>(queryKeys.workDetails.byId(id), item =>
           item ? { ...item, isHidden: hidden } : item)
@@ -41,19 +53,20 @@ export function useSetWorksHiddenMutation() {
   return mutation
 }
 
-export function useWorkDetailsAllQuery() {
-  return createQuery<WorkDetailsVm[]>({
-    queryKey: queryKeys.workDetails.all(),
-    queryFn: () => commandGetWorkDetailsAll(),
-  })
+function workDetailsOptions(workId: string) {
+  return {
+    queryKey: queryKeys.workDetails.byId(workId),
+    queryFn: () => commandGetWorkDetailsByWorkId(workId),
+    networkMode: 'always' as const,
+  }
 }
 
 export function useWorkDetailsByWorkIdQuery(workId: string) {
-  return createQuery<WorkDetailsVm | null>({
-    queryKey: queryKeys.workDetails.byId(workId),
-    queryFn: () => commandGetWorkDetailsByWorkId(workId),
-    networkMode: 'always',
-  })
+  return createQuery(workDetailsOptions(workId))
+}
+
+export function fetchWorkDetailsByWorkId(workId: string) {
+  return queryClient.fetchQuery(workDetailsOptions(workId))
 }
 
 export function useWorkOriginalImageQuery(workId: string) {

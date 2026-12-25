@@ -4,7 +4,7 @@ import { filterVisibility, packVisibilityTargets } from '@/lib/workVisibility'
 
 const parentPack = { storeId: 'pack', category: 'digital', subcategory: 'pcgame' }
 function member(id: string, fields: Partial<SidebarWorkItem> = {}): SidebarWorkItem {
-  return { id, title: id, dmm: { id: 1, storeId: id, category: 'digital', parentPack }, ...fields }
+  return { id, title: id, dmm: { storeId: id, parentPack }, ...fields }
 }
 
 describe('ゲームの表示範囲', () => {
