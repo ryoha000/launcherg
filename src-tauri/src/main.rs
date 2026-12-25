@@ -78,17 +78,24 @@ fn main() {
             // Release packages carry the matching integration files; development
             // builds may intentionally use independently built resources.
             #[cfg(not(debug_assertions))]
-            {
+            let integration = {
                 let installer = usecase::extension_installer::ExtensionInstallerUseCase::new(
                     Arc::new(app.handle().clone()),
                 );
-                if let Err(err) = block_on(installer.refresh_existing_integration()) {
-                    log::error!("failed to refresh browser integration: {err}");
-                }
-            }
+                tauri::async_runtime::spawn_blocking(move || {
+                    installer.refresh_existing_integration()
+                })
+            };
 
             let db = block_on(Db::new(&app.handle()));
             let modules = Arc::new(block_on(Modules::new(db, &app.handle())));
+            // DB の準備と並行し、手動の連携設定を受け付ける前に更新を終える。
+            #[cfg(not(debug_assertions))]
+            match block_on(integration) {
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => log::error!("failed to refresh browser integration: {err}"),
+                Err(err) => log::error!("browser integration task failed: {err}"),
+            }
             app.manage(modules.clone());
 
             if let Err(err) =

@@ -40,9 +40,9 @@ pub async fn generate_extension_package(
     use usecase::extension_installer::ExtensionInstallerUseCase;
 
     let installer = ExtensionInstallerUseCase::new(Arc::new(handle));
-    let package_info = installer
-        .generate_extension_package()
+    let package_info = tokio::task::spawn_blocking(move || installer.generate_extension_package())
         .await
+        .map_err(|err| anyhow::anyhow!(err))?
         .map_err(|e| anyhow::anyhow!("拡張機能パッケージの生成に失敗: {}", e))?;
 
     Ok(package_info)
@@ -56,10 +56,11 @@ pub async fn setup_native_messaging_host(
     use usecase::extension_installer::ExtensionInstallerUseCase;
 
     let installer = ExtensionInstallerUseCase::new(Arc::new(handle));
-    let result = installer
-        .setup_native_messaging_host(extension_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("Native Messaging Hostのセットアップに失敗: {}", e))?;
+    let result =
+        tokio::task::spawn_blocking(move || installer.setup_native_messaging_host(extension_id))
+            .await
+            .map_err(|err| anyhow::anyhow!(err))?
+            .map_err(|e| anyhow::anyhow!("Native Messaging Hostのセットアップに失敗: {}", e))?;
 
     Ok(result)
 }
@@ -75,7 +76,6 @@ pub async fn get_extension_package_info(
     if installer.is_package_available() {
         let manifest_info = installer
             .get_extension_manifest_info()
-            .await
             .map_err(|e| anyhow::anyhow!("拡張機能情報の取得に失敗: {}", e))?;
         let package_path = installer.get_package_path();
         let _package_size = installer
@@ -99,9 +99,9 @@ pub async fn copy_extension_for_development(
     use usecase::extension_installer::ExtensionInstallerUseCase;
 
     let installer = ExtensionInstallerUseCase::new(Arc::new(handle));
-    let dev_path = installer
-        .copy_extension_for_development()
+    let dev_path = tokio::task::spawn_blocking(move || installer.copy_extension_for_development())
         .await
+        .map_err(|err| anyhow::anyhow!(err))?
         .map_err(|e| anyhow::anyhow!("開発用拡張機能のコピーに失敗: {}", e))?;
 
     Ok(dev_path)

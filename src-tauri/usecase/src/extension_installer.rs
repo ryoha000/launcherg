@@ -4,7 +4,8 @@ use domain::service::save_path_resolver::{DirsSavePathResolver, SavePathResolver
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -124,7 +125,7 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
     pub fn get_package_size(&self) -> Result<u64, ExtensionInstallerError> {
         Ok(fs::metadata(self.get_package_path())?.len())
     }
-    pub async fn get_extension_manifest_info(
+    pub fn get_extension_manifest_info(
         &self,
     ) -> Result<ExtensionManifestInfo, ExtensionInstallerError> {
         let path = self.bundled_dir()?.join("browser-extension/manifest.json");
@@ -141,10 +142,10 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
             description: field("description")?,
         })
     }
-    pub async fn generate_extension_package(
+    pub fn generate_extension_package(
         &self,
     ) -> Result<ExtensionPackageInfo, ExtensionInstallerError> {
-        let manifest_info = self.get_extension_manifest_info().await?;
+        let manifest_info = self.get_extension_manifest_info()?;
         let source = self.bundled_dir()?.join("browser-extension");
         fs::create_dir_all(self.get_package_dir())?;
         let mut temp = tempfile::NamedTempFile::new_in(self.get_package_dir())?;
@@ -174,8 +175,8 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
             manifest_info,
         })
     }
-    pub async fn copy_extension_for_development(&self) -> Result<String, ExtensionInstallerError> {
-        self.get_extension_manifest_info().await?;
+    pub fn copy_extension_for_development(&self) -> Result<String, ExtensionInstallerError> {
+        self.get_extension_manifest_info()?;
         let source = self.bundled_dir()?.join("browser-extension");
         let destination = self.get_dev_extension_path();
         copy_directory(&source, &destination)?;
@@ -184,7 +185,7 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
 
     /// Refresh an existing browser integration after an application update.
     /// Initial browser registration remains an explicit user action.
-    pub async fn refresh_existing_integration(&self) -> Result<bool, ExtensionInstallerError> {
+    pub fn refresh_existing_integration(&self) -> Result<bool, ExtensionInstallerError> {
         let manifest_path = self
             .get_package_dir()
             .join("native-messaging-manifest.json");
@@ -192,7 +193,8 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
             return Ok(false);
         }
 
-        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+        let existing = fs::read(&manifest_path)?;
+        let manifest: serde_json::Value = serde_json::from_slice(&existing)?;
         let extension_id = manifest["allowed_origins"]
             .as_array()
             .and_then(|origins| origins.first())
@@ -202,26 +204,27 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
             .ok_or_else(|| ExtensionInstallerError::Package("連携設定の拡張IDが不正です".into()))?
             .to_owned();
 
-        self.write_native_host_manifest(Some(extension_id)).await?;
+        self.write_native_host_manifest(Some(extension_id), Some(&existing))?;
         if self.is_dev_extension_available() {
-            self.copy_extension_for_development().await?;
+            self.copy_extension_for_development()?;
         }
         Ok(true)
     }
-    pub async fn setup_native_messaging_host(
+    pub fn setup_native_messaging_host(
         &self,
         extension_id: Option<String>,
     ) -> Result<String, ExtensionInstallerError> {
-        let manifest_path = self.write_native_host_manifest(extension_id).await?;
+        let manifest_path = self.write_native_host_manifest(extension_id, None)?;
         self.register_host(&manifest_path)?;
         Ok("Chrome / Edge の連携設定が完了しました".into())
     }
 
-    async fn write_native_host_manifest(
+    fn write_native_host_manifest(
         &self,
         extension_id: Option<String>,
+        existing: Option<&[u8]>,
     ) -> Result<PathBuf, ExtensionInstallerError> {
-        let info = self.get_extension_manifest_info().await?;
+        let info = self.get_extension_manifest_info()?;
         let extension_id = extension_id.unwrap_or(info.extension_id);
         if extension_id.len() != 32 || !extension_id.bytes().all(|b| (b'a'..=b'p').contains(&b)) {
             return Err(ExtensionInstallerError::Package(
@@ -251,8 +254,12 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
             "path": executable, "type": "stdio",
             "allowed_origins": [format!("chrome-extension://{extension_id}/")]
         });
+        let bytes = serde_json::to_vec_pretty(&manifest)?;
+        if existing == Some(bytes.as_slice()) {
+            return Ok(manifest_path);
+        }
         let mut temp = tempfile::NamedTempFile::new_in(self.get_package_dir())?;
-        serde_json::to_writer_pretty(temp.as_file_mut(), &manifest)?;
+        temp.write_all(&bytes)?;
         temp.persist(&manifest_path).map_err(|e| e.error)?;
         Ok(manifest_path)
     }
@@ -310,15 +317,30 @@ impl<T: AppConfigProvider> ExtensionInstallerUseCase<T> {
 }
 
 fn stage_native_host(source: &Path, version_dir: &Path) -> Result<PathBuf, io::Error> {
-    use std::io::Write;
-
-    let bytes = fs::read(source)?;
-    let build_dir = version_dir.join(format!("{:x}", Sha256::digest(&bytes)));
-    fs::create_dir_all(&build_dir)?;
+    let mut source = fs::File::open(source)?;
+    let mut hasher = Sha256::new();
+    io::copy(&mut source, &mut hasher)?;
+    let digest = hasher.finalize();
+    let build_dir = version_dir.join(format!("{digest:x}"));
     let executable = build_dir.join("native-messaging-host.exe");
     if !executable.is_file() {
+        fs::create_dir_all(&build_dir)?;
         let mut file = tempfile::NamedTempFile::new_in(&build_dir)?;
-        file.write_all(&bytes)?;
+        source.rewind()?;
+        let mut copied = Sha256::new();
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let n = source.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buffer[..n])?;
+            copied.update(&buffer[..n]);
+        }
+        // 2 回の読み取り中に元ファイルが更新されても異なるビルドを公開しない。
+        if copied.finalize() != digest {
+            return Err(io::Error::other("コピー中に連携プログラムが変更されました"));
+        }
         match file.persist_noclobber(&executable) {
             Ok(_) => {}
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -328,20 +350,46 @@ fn stage_native_host(source: &Path, version_dir: &Path) -> Result<PathBuf, io::E
     Ok(executable)
 }
 
+fn same_contents(source: &Path, target: &Path, buffer: &mut [u8]) -> io::Result<bool> {
+    let mut target = match fs::File::open(target) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let mut source = fs::File::open(source)?;
+    let mut remaining = source.metadata()?.len();
+    if buffer.len() < 2 || target.metadata()?.len() != remaining {
+        return Ok(false);
+    }
+    let (left, right) = buffer.split_at_mut(buffer.len() / 2);
+    while remaining > 0 {
+        let len = remaining.min(left.len() as u64) as usize;
+        source.read_exact(&mut left[..len])?;
+        target.read_exact(&mut right[..len])?;
+        if left[..len] != right[..len] {
+            return Ok(false);
+        }
+        remaining -= len as u64;
+    }
+    Ok(true)
+}
+
 fn copy_directory(source: &Path, destination: &Path) -> Result<(), ExtensionInstallerError> {
     // Publish the manifest last, so the browser never reloads a partial update.
     let mut entries = walkdir::WalkDir::new(source)
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| ExtensionInstallerError::Package(e.to_string()))?;
-    entries.sort_by_key(|entry| entry.path() == source.join("manifest.json"));
+    let manifest = source.join("manifest.json");
+    entries.sort_by_key(|entry| entry.path() == manifest);
+    let mut buffer = vec![0; 128 * 1024];
     for entry in entries {
         let relative = entry.path().strip_prefix(source).unwrap();
         let target = destination.join(relative);
         if entry.file_type().is_dir() {
             fs::create_dir_all(&target)?;
         } else if entry.file_type().is_file() {
-            if !target.is_file() || fs::read(entry.path())? != fs::read(&target)? {
+            if !same_contents(entry.path(), &target, &mut buffer)? {
                 let mut temp = tempfile::NamedTempFile::new_in(target.parent().unwrap())?;
                 io::copy(&mut fs::File::open(entry.path())?, temp.as_file_mut())?;
                 temp.persist(&target).map_err(|e| e.error)?;

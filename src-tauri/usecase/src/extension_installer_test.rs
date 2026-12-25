@@ -13,8 +13,8 @@ impl AppConfigProvider for Config {
     }
 }
 
-#[tokio::test]
-async fn 配布物だけで拡張を展開し公開鍵から固定のidを取得できる() {
+#[test]
+fn 配布物だけで拡張を展開し公開鍵から固定のidを取得できる() {
     let temp = tempfile::tempdir().unwrap();
     let resources = temp.path().join("installed resources");
     let source = resources.join("integrations/browser-extension");
@@ -29,16 +29,16 @@ async fn 配布物だけで拡張を展開し公開鍵から固定のidを取得
         resources,
         data: temp.path().join("user data"),
     }));
-    let info = installer.get_extension_manifest_info().await.unwrap();
+    let info = installer.get_extension_manifest_info().unwrap();
     assert_eq!(info.extension_id.len(), 32);
     assert!(info
         .extension_id
         .bytes()
         .all(|b| (b'a'..=b'p').contains(&b)));
-    let package = installer.generate_extension_package().await.unwrap();
+    let package = installer.generate_extension_package().unwrap();
     let mut zip = zip::ZipArchive::new(fs::File::open(&package.package_path).unwrap()).unwrap();
     assert!(zip.by_name("background/background.js").is_ok());
-    let destination = installer.copy_extension_for_development().await.unwrap();
+    let destination = installer.copy_extension_for_development().unwrap();
     assert_eq!(
         fs::read(Path::new(&destination).join("background/background.js")).unwrap(),
         b"test"
@@ -46,7 +46,6 @@ async fn 配布物だけで拡張を展開し公開鍵から固定のidを取得
     // Invalid IDs cannot reach registry writes or launch an external command.
     assert!(installer
         .setup_native_messaging_host(Some("invalid-id".into()))
-        .await
         .is_err());
 }
 
@@ -78,8 +77,8 @@ fn stage_native_host_同じビルドを再利用し異なるビルドは既存�
     assert_eq!(fs::read(second).unwrap(), b"second build");
 }
 
-#[tokio::test]
-async fn refresh_existing_integration_設定済みの連携だけを更新する() {
+#[test]
+fn refresh_existing_integration_設定済みの連携だけを更新する() {
     let temp = tempfile::tempdir().unwrap();
     let resources = temp.path().join("resources");
     let source = resources.join("integrations/browser-extension");
@@ -98,7 +97,7 @@ async fn refresh_existing_integration_設定済みの連携だけを更新する
     .unwrap();
     let installer = ExtensionInstallerUseCase::new(Arc::new(Config { resources, data }));
 
-    assert!(!installer.refresh_existing_integration().await.unwrap());
+    assert!(!installer.refresh_existing_integration().unwrap());
     assert!(!installer.get_package_dir().exists());
 
     let extension_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -115,7 +114,7 @@ async fn refresh_existing_integration_設定済みの連携だけを更新する
     )
     .unwrap();
 
-    assert!(installer.refresh_existing_integration().await.unwrap());
+    assert!(installer.refresh_existing_integration().unwrap());
     assert_eq!(
         fs::read(installed.join("background/background.js")).unwrap(),
         b"new extension"
@@ -130,5 +129,77 @@ async fn refresh_existing_integration_設定済みの連携だけを更新する
         fs::read(manifest["path"].as_str().unwrap()).unwrap(),
         b"new host"
     );
-    assert!(installer.refresh_existing_integration().await.unwrap());
+    let old_time =
+        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let paths = [
+        host_manifest,
+        installed.join("background/background.js"),
+        installed.join("manifest.json"),
+    ];
+    for path in &paths {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+    }
+    assert!(installer.refresh_existing_integration().unwrap());
+    for path in &paths {
+        assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), old_time);
+    }
+}
+
+#[test]
+fn same_contents_空とサイズ差と複数ブロックの末尾まで比較する() {
+    struct Case {
+        left: usize,
+        right: usize,
+        change: Option<usize>,
+        same: bool,
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let a = temp.path().join("source");
+    let b = temp.path().join("target");
+    let mut buffer = vec![0; 128 * 1024];
+    assert!(!same_contents(&a, &b, &mut buffer).unwrap());
+    for Case {
+        left,
+        right,
+        change,
+        same,
+    } in [
+        Case {
+            left: 0,
+            right: 0,
+            change: None,
+            same: true,
+        },
+        Case {
+            left: 8,
+            right: 9,
+            change: None,
+            same: false,
+        },
+        Case {
+            left: 131073,
+            right: 131073,
+            change: None,
+            same: true,
+        },
+        Case {
+            left: 131073,
+            right: 131073,
+            change: Some(131072),
+            same: false,
+        },
+    ] {
+        let mut bytes = vec![0; right];
+        if let Some(i) = change {
+            bytes[i] = 1;
+        }
+        fs::write(&a, vec![0; left]).unwrap();
+        fs::write(&b, bytes).unwrap();
+        assert_eq!(same_contents(&a, &b, &mut buffer).unwrap(), same);
+    }
 }
