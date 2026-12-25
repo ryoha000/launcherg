@@ -20,6 +20,8 @@ task dev
 
 開発版も通常版と同じライブラリ・設定を使用します。ブラウザ拡張やNative Hostを変更した場合は `task build:extension` と `node scripts/stage-release-resources.mjs` を実行して開発版を再起動し、アプリのブラウザ連携手順から準備し直して拡張機能を再読み込みしてください。
 
+大規模なライブラリでの表示や同期を検証するには、[性能の計測手順と結果](docs/performance.md) を参照してください。
+
 ### 手元の変更をこのPCにインストールする（Windows x64）
 
 開発環境をセットアップしたら、リポジトリのルートで次を実行し、Windows の管理者権限の確認を許可してください。

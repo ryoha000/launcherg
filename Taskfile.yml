@@ -114,6 +114,67 @@ tasks:
       - pwsh.exe -NoProfile -Command "cargo test --workspace"
 
   # bench
+  bench:browser-extension:egs:
+    dir: browser-extension/background
+    description: 模擬した購入一覧1000件の照合とキャッシュ再利用を計測
+    cmds:
+      - pnpm exec vitest run src/adapter/egs/resolver.mock.test.ts -t 購入一覧1000件 --reporter=verbose
+
+  bench:tauri:frontend:
+    description: 架空の作品データで本番ビルドの一覧表示・検索・スクロールを計測
+    cmds:
+      - node scripts/library-performance.mjs {{.CLI_ARGS}}
+
+  bench:tauri:library:
+    dir: src-tauri
+    description: 一時DBでカタログ読み込みと作品一覧の取得・変換を計測
+    cmds:
+      - cargo test --release -p launcherg --bin launcherg bench_library -- --ignored --nocapture --test-threads=1
+
+  bench:native-messaging-host:
+    dir: src-tauri
+    description: 一時DBでDMMの購入一覧1000件の初回同期と再同期を計測
+    env:
+      LAUNCHERG_DATA_DIR: '{{.ROOT_DIR}}/tmp/perf-launcherg/native-test'
+    cmds:
+      - cargo test --release -p native-messaging-host 統合_dmm_1000件 -- --ignored --nocapture --test-threads=1
+
+  bench:tauri:archive:
+    dir: src-tauri
+    description: 一時フォルダーで多数の小ファイルと大容量ファイルを含むZIPの展開を計測
+    cmds:
+      - cargo test --release -p usecase --lib bench_archive -- --ignored --nocapture --test-threads=1
+
+  bench:tauri:activity:
+    dir: src-tauri
+    description: 一時フォルダーでブラウザ連携の状態保存と読込を計測
+    cmds:
+      - cargo test --release -p usecase --lib bench_activity -- --ignored --nocapture --test-threads=1
+
+  bench:tauri:logs:
+    dir: src-tauri
+    description: 一時DBで12万件の連携ログを絞り込み、直近の履歴と総件数を計測
+    cmds:
+      - cargo test --release -p infrastructure --lib bench_logs -- --ignored --nocapture --test-threads=1
+
+  bench:tauri:image-worker:
+    dir: src-tauri
+    description: 一時DBで100作品の画像変換、1000件の完了とログ記録、8万件の履歴検索を計測
+    cmds:
+      - cargo test --release -p infrastructure --lib bench_image_worker -- --ignored --nocapture --test-threads=1
+
+  bench:tauri:capture:
+    dir: src-tauri
+    description: 撮影せずに対象ウィンドウの探索と合成4K画像の転送準備を計測
+    cmds:
+      - cargo test --release -p infrastructure --lib bench_capture -- --ignored --nocapture --test-threads=1
+
+  bench:tauri:scan:
+    dir: src-tauri
+    description: 一時フォルダーの走査と既存登録との照合を計測
+    cmds:
+      - cargo test --release -p infrastructure -p usecase --lib bench_scan -- --ignored --nocapture --test-threads=1
+
   bench:tauri:domain:
     description: domain クレートのベンチマークを実行
     dir: src-tauri
