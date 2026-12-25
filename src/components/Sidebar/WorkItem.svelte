@@ -5,9 +5,10 @@
 
   interface Props {
     work: SidebarWorkItem
+    height: number
   }
 
-  const { work }: Props = $props()
+  const { work, height }: Props = $props()
 
   const iconSrc = $derived(work.icon?.path ? convertFileSrc(work.icon.path) : '')
   let failed = $state(false)
@@ -18,6 +19,7 @@
 </script>
 
 <div
+  style:height={`${height}px`}
   class='flex items-center overflow-hidden rounded py-1 pl-2 transition-all hover:bg-bg-secondary'
 >
   <a

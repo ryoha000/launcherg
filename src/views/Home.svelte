@@ -1,21 +1,23 @@
 <script lang='ts'>
-  import { route } from '@mateothegreat/svelte5-router'
   import { derived } from 'svelte/store'
+  import MemoLinks from '@/components/Home/MemoLinks.svelte'
   import Button from '@/components/UI/Button.svelte'
   import VirtualScroller from '@/components/UI/VirtualScroller.svelte'
   import VirtualScrollerMasonry from '@/components/UI/VirtualScrollerMasonry.svelte'
-  import { commandGetWorkDetailsByWorkId } from '@/lib/command'
-  import { ROUTE_REGISTRY } from '@/router/const'
   import { gameAdd } from '@/store/gameAdd'
   import { query } from '@/store/query'
   import { sidebarWorks } from '@/store/sidebarWorks'
-  import { buildPath } from '@/store/tabs/schema'
 
-  const memoRegex = /^smde_memo-(.+)$/
-  const memoPromises = Promise.all(Object.keys(localStorage).map(v => v.match(memoRegex)?.[1] ?? '').filter(Boolean).map(v => commandGetWorkDetailsByWorkId(v)))
+  const memoIds = Object.keys(localStorage).filter(key => key.startsWith('smde_memo-')).map(key => key.slice('smde_memo-'.length))
+  const ids = new Set(memoIds)
   const { shown, order, attributes, hiddenOnly, scoped } = sidebarWorks
-  const flattenShown = derived(shown, $shown => $shown.flatMap(v => v.elements))
-  const scopedIds = $derived(new Set($scoped.map(work => work.id)))
+  const hasMemos = $derived(ids.size > 0 && $scoped.some(work => ids.has(work.id)))
+  const flattenShown = derived(shown, $shown => $shown.length === 1 ? $shown[0].elements : $shown.flatMap(v => v.elements))
+  let showMemos = $state(false)
+  const memos = $derived.by(() => {
+    const byId = new Map($scoped.filter(work => ids.has(work.id)).map(work => [work.id, work]))
+    return memoIds.map(id => byId.get(id)).filter(work => work !== undefined)
+  })
   const scrollKey = $derived(JSON.stringify([$hiddenOnly, $query, $order, $attributes.filter(attr => attr.enabled).map(attr => attr.key)]))
 </script>
 <VirtualScroller className='p-8'>
@@ -51,19 +53,14 @@
       {:else if !$flattenShown.length}
         <p class='text-(body text-secondary)'>条件に一致するゲームがありません。</p>
       {/if}
-      {#await memoPromises then details}
-        {@const memos = details.filter(detail => detail && scopedIds.has(detail.id))}
-        {#if memos.length}
-          <details class='text-(body2 text-secondary)'>
-            <summary class='cursor-pointer'>ゲームのメモ</summary>
-            <div class='mt-2 flex flex-col gap-1'>
-              {#each memos as detail (detail!.id)}
-                <a use:route href={`${buildPath(ROUTE_REGISTRY.find(r => r.kind === 'memos')!, detail!.id)}?${new URLSearchParams({ gamename: detail!.title })}`} class='text-text-link hover:underline'>{detail!.title}</a>
-              {/each}
-            </div>
-          </details>
-        {/if}
-      {/await}
+      {#if hasMemos}
+        <details bind:open={showMemos} class='text-(body2 text-secondary)'>
+          <summary class='cursor-pointer'>ゲームのメモ</summary>
+          {#if showMemos}
+            <MemoLinks {memos} />
+          {/if}
+        </details>
+      {/if}
     </div>
   {/snippet}
   {#snippet children({ containerHeight, contentsWidth, contentsScrollY, setVirtualHeight, contentsScrollTo })}
