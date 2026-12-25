@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn nearest_index_空文字と文字数の境界を含め全候補の編集距離と一致する() {
+    use rand::{Rng, SeedableRng};
+    let mut rng = rand::rngs::StdRng::seed_from_u64(431);
+    let alphabet = ['あ', 'か', '界', '👓', 'A', '🙂', '1'];
+    let mut text = |len: usize| {
+        (0..len)
+            .map(|_| alphabet[rng.gen_range(0..alphabet.len())])
+            .collect::<String>()
+    };
+    for len in [0, 1, 2, 20, 63, 64, 65, 127, 128, 129, 170] {
+        let pattern = text(len);
+        let near = |suffix| {
+            format!(
+                "{}{suffix}",
+                pattern
+                    .chars()
+                    .take(len.saturating_sub(1))
+                    .collect::<String>()
+            )
+        };
+        let mut names: Vec<_> = (0..8).map(|i| text(len + i)).collect();
+        names.extend([near("い"), near("が"), pattern.clone()]);
+        for cap in 0..=names.len() {
+            let candidates = &names[..cap];
+            let mut best = 0.0;
+            let mut expected = None;
+            for (index, name) in candidates.iter().enumerate() {
+                let score = get_comparable_distance(&pattern, name);
+                if score > best {
+                    best = score;
+                    expected = Some((index, score));
+                }
+            }
+            let actual = nearest_index(&pattern, candidates.iter().map(String::as_str));
+            assert_eq!(actual, expected, "len={len} cap={cap}");
+        }
+    }
+}
+
+#[test]
 fn get_comparable_distance_文字数で類似度を計算する() {
     struct Case {
         a: &'static str,

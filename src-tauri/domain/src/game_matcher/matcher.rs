@@ -1,10 +1,11 @@
 use super::config::{EQUALLY_FILENAME_GAME_ID_PAIR, IGNORE_GAME_ID};
-use super::ngram::NGramIndex;
+use super::ngram::{CandidateBuffer, NGramIndex};
 use super::normalizer::normalize;
-use crate::all_game_cache::{AllGameCache, AllGameCacheOne};
+use super::scan_titles::ScanTitleIndex;
+use crate::all_game_cache::{AllGameCache, AllGameCacheOne, NewAllGameCacheOne};
 use crate::distance::get_comparable_distance_bounded;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, OnceLock, RwLock};
 
 /// ゲームマッチング設定
 #[derive(Debug, Clone)]
@@ -43,161 +44,118 @@ pub trait GameMatcher {
         let _ = query;
         Vec::new()
     }
+    /// 画像のみの更新なら既存の検索索引を再利用できる。
+    fn contains_catalog_titles(&self, _changes: &[NewAllGameCacheOne]) -> bool {
+        false
+    }
     /// AllGameCache を更新する（読み書き分離のため RwLock を用いる）
     fn update_all_game_cache(&self, new_cache: AllGameCache);
 }
 
-/// シンプルなマッチャー実装
-/// 元実装と同じ動作を再現
+/// 作品本体・索引・検索キャッシュは同一世代のものをまとめて交換する。
 pub struct Matcher {
-    game_cache: RwLock<AllGameCache>,
+    catalog: RwLock<Catalog>,
     config: MatcherConfig,
-    // query -> Vec<(game, score)> のキャッシュ（閾値以上のマッチのみ）
-    query_cache: RwLock<HashMap<String, Vec<(AllGameCacheOne, f32)>>>,
-    // 正規化キー -> id の O(1) 近似 index（完全一致用）
-    normalized_index: RwLock<HashMap<String, i32>>,
-    ngram_index: RwLock<NGramIndex>,
-    scan_titles: RwLock<super::scan_titles::ScanTitleIndex>,
 }
 
-impl Matcher {
-    pub fn new(game_cache: AllGameCache, config: MatcherConfig) -> Self {
-        let normalized_game_cache: AllGameCache = game_cache
-            .iter()
-            .map(|game| AllGameCacheOne {
-                id: game.id,
-                gamename: normalize(&game.gamename),
-            })
-            .collect();
-        let index = Self::build_normalized_index(&normalized_game_cache);
-        let ngram_index = NGramIndex::build(&normalized_game_cache, 2);
-        let scan_titles =
-            super::scan_titles::ScanTitleIndex::new(&game_cache, &config.ignore_game_ids);
+struct Catalog {
+    games: Arc<AllGameCache>,
+    by_id: OnceLock<HashMap<i32, usize>>,
+    scan_titles: OnceLock<ScanTitleIndex>,
+    manual: OnceLock<ManualIndex>,
+}
+
+impl Catalog {
+    fn new(games: AllGameCache) -> Self {
+        let games = Arc::new(games);
         Self {
-            game_cache: RwLock::new(game_cache),
-            config,
-            query_cache: RwLock::new(HashMap::new()),
-            normalized_index: RwLock::new(index),
-            ngram_index: RwLock::new(ngram_index),
-            scan_titles: RwLock::new(scan_titles),
+            scan_titles: OnceLock::new(),
+            games,
+            manual: OnceLock::new(),
+            by_id: OnceLock::new(),
         }
     }
 
-    pub fn with_default_config(game_cache: AllGameCache) -> Self {
-        Self::new(game_cache, MatcherConfig::default())
+    fn position(&self, id: i32) -> Option<usize> {
+        self.by_id
+            .get_or_init(|| {
+                let mut by_id = HashMap::with_capacity(self.games.len());
+                for (pos, game) in self.games.iter().enumerate() {
+                    by_id.entry(game.id).or_insert(pos);
+                }
+                by_id
+            })
+            .get(&id)
+            .copied()
     }
+}
 
-    /// キャッシュをクリアする
-    pub fn clear_cache(&self) {
-        if let Ok(mut cache) = self.query_cache.write() {
-            cache.clear();
+type Matches = Vec<(usize, f32)>;
+
+struct ManualIndex {
+    by_name: HashMap<Arc<str>, usize>,
+    names: Vec<Arc<str>>,
+    ngrams: OnceLock<NGramIndex>,
+    cache: RwLock<HashMap<String, Matches>>,
+}
+
+impl ManualIndex {
+    fn new(games: &[AllGameCacheOne]) -> Self {
+        let mut by_name = HashMap::with_capacity(games.len());
+        let mut names = Vec::with_capacity(games.len());
+        for (pos, game) in games.iter().enumerate() {
+            let name: Arc<str> = normalize(&game.gamename).into();
+            by_name.insert(name.clone(), pos);
+            names.push(name);
+        }
+        Self {
+            by_name,
+            names,
+            ngrams: OnceLock::new(),
+            cache: RwLock::default(),
         }
     }
 
-    /// キャッシュサイズを取得
-    pub fn cache_size(&self) -> usize {
-        self.query_cache.read().map_or(0, |cache| cache.len())
-    }
-
-    /// スナップショットを使ってマッチを計算（クエリキャッシュを利用）
-    fn get_matches_for_query_with_snapshot(
+    fn search(
         &self,
         query: &str,
-        cache_snapshot: &[AllGameCacheOne],
-    ) -> Vec<(AllGameCacheOne, f32)> {
-        let query = normalize(query);
-        // キャッシュを確認（read lock）
-        if let Ok(cache) = self.query_cache.read() {
-            if let Some(cached_result) = cache.get(&query) {
-                return cached_result.clone();
+        games: &[AllGameCacheOne],
+        config: &MatcherConfig,
+        buffer: &mut CandidateBuffer,
+    ) -> Matches {
+        if let Some(&pos) = self.by_name.get(query) {
+            if !config.ignore_game_ids.contains(&games[pos].id) {
+                return vec![(pos, 1.0)];
             }
         }
 
-        // 正規化キーの O(1) 近似（完全一致短絡）
-        if let Ok(idx) = self.normalized_index.read() {
-            if let Some(&game_id) = idx.get(&query) {
-                if let Some(game) = cache_snapshot
-                    .iter()
-                    .find(|g| g.id == game_id && !self.config.ignore_game_ids.contains(&g.id))
-                {
-                    let res = vec![(game.clone(), 1.0)];
-                    if let Ok(mut cache) = self.query_cache.write() {
-                        cache.insert(query.to_string(), res.clone());
-                    }
-                    return res;
-                }
-            }
+        // 自動照合と完全一致には不要なので、類似検索が発生したときだけ構築する。
+        if query.chars().nth(1).is_none() {
+            return Vec::new();
         }
-
-        // キャッシュにない場合は計算
+        let ngrams = self.ngrams.get_or_init(|| NGramIndex::build(&self.names));
         let mut matches = Vec::new();
-
-        // 2-gram フィルタで候補を絞る（外部モジュール）
-        let mut candidate_ids: Vec<i32> = Vec::new();
-        if let Ok(ng) = self.ngram_index.read() {
-            candidate_ids = ng.filter_candidates(
-                &query,
-                self.config.similarity_threshold,
-                &self.config.ignore_game_ids,
-            );
-        }
-
-        // フィルタで候補が無ければ距離計算をスキップ
-        if candidate_ids.is_empty() {
-            if let Ok(mut cache) = self.query_cache.write() {
-                cache.insert(query.to_string(), matches.clone());
+        for &pos in ngrams.filter_candidates(query, config.similarity_threshold, buffer) {
+            let game = &games[pos];
+            let name = self.names[pos].as_ref();
+            if config.ignore_game_ids.contains(&game.id) || !Self::has_same_numbers(query, name) {
+                continue;
             }
-            return matches;
-        }
-
-        // 候補にのみ距離計算を適用
-        if let Ok(ng) = self.ngram_index.read() {
-            for id in candidate_ids {
-                if let Some(&pos) = ng.id_to_pos.get(&id) {
-                    if let Some(game) = cache_snapshot.get(pos) {
-                        let normalized_name = normalize(&game.gamename);
-                        // 続編番号や年が異なる作品は、文字列が似ていても別作品。
-                        if !Self::has_same_numbers(&query, &normalized_name) {
-                            continue;
-                        }
-                        // GB / NEO など、末尾の英字識別子を落として本編に紐づけない。
-                        if query.strip_prefix(&normalized_name).is_some_and(|suffix| {
-                            suffix.chars().any(|c| c.is_ascii_alphabetic())
-                                && suffix.chars().all(|c| c.is_ascii())
-                        }) {
-                            continue;
-                        }
-                        if let Some(score) = get_comparable_distance_bounded(
-                            &query,
-                            &game.gamename,
-                            self.config.similarity_threshold,
-                        ) {
-                            if score > self.config.similarity_threshold {
-                                matches.push((game.clone(), score));
-                            }
-                        }
-                    }
+            // GB / NEO など、末尾の英字識別子を落として本編に紐づけない。
+            if query.strip_prefix(name).is_some_and(|suffix| {
+                suffix.is_ascii() && suffix.bytes().any(|c| c.is_ascii_alphabetic())
+            }) {
+                continue;
+            }
+            if let Some(score) =
+                get_comparable_distance_bounded(query, &game.gamename, config.similarity_threshold)
+            {
+                if score > config.similarity_threshold {
+                    matches.push((pos, score));
                 }
             }
         }
-
-        // 結果をキャッシュに保存（write lock）
-        if let Ok(mut cache) = self.query_cache.write() {
-            cache.insert(query.to_string(), matches.clone());
-        }
-
         matches
-    }
-
-    fn build_normalized_index(snapshot: &AllGameCache) -> HashMap<String, i32> {
-        let mut m = HashMap::new();
-        for g in snapshot.iter() {
-            // ここでは既に AllGameCache は正規化済みを前提とするか、
-            // そうでなければ normalize を適用する（normalize は `super::normalizer`）。
-            // 安全側でそのままキー化する。
-            m.insert(g.gamename.clone(), g.id);
-        }
-        m
     }
 
     fn has_same_numbers(a: &str, b: &str) -> bool {
@@ -209,86 +167,112 @@ impl Matcher {
     }
 }
 
+impl Matcher {
+    pub fn new(game_cache: AllGameCache, config: MatcherConfig) -> Self {
+        Self {
+            catalog: RwLock::new(Catalog::new(game_cache)),
+            config,
+        }
+    }
+
+    pub fn with_default_config(game_cache: AllGameCache) -> Self {
+        Self::new(game_cache, MatcherConfig::default())
+    }
+
+    pub fn clear_cache(&self) {
+        let catalog = self.catalog.read().unwrap();
+        if let Some(index) = catalog.manual.get() {
+            index.cache.write().unwrap().clear();
+        }
+    }
+
+    pub fn cache_size(&self) -> usize {
+        let catalog = self.catalog.read().unwrap();
+        catalog
+            .manual
+            .get()
+            .map_or(0, |index| index.cache.read().unwrap().len())
+    }
+}
+
 impl GameMatcher for Matcher {
     fn find_scan_candidates(&self, query: &str) -> Vec<(AllGameCacheOne, f32)> {
-        self.scan_titles
-            .read()
-            .map(|index| index.find(query))
-            .unwrap_or_default()
+        // 連携待ちの購入やローカル取り込みがなければ、起動中に索引を作る必要はない。
+        let catalog = self.catalog.read().unwrap();
+        catalog
+            .scan_titles
+            .get_or_init(|| {
+                ScanTitleIndex::from_shared(catalog.games.clone(), &self.config.ignore_game_ids)
+            })
+            .find(query)
     }
 
     fn find_candidates(&self, queries: &[String]) -> Vec<(AllGameCacheOne, f32)> {
-        // 読み取りロックを取得してスナップショット参照を直接使用（クローンを避ける）
-        let cache_guard = match self.game_cache.read() {
-            Ok(g) => g,
-            Err(_) => return Vec::new(),
-        };
-        let cache_snapshot: &[AllGameCacheOne] = &cache_guard;
-        // 1. 完全一致チェック
+        let catalog = self.catalog.read().unwrap();
+        let games = &catalog.games;
+        if queries.is_empty() || games.is_empty() {
+            return Vec::new();
+        }
         for query in queries {
-            if let Some(&game_id) = self.config.exact_mappings.get(query) {
-                if let Some(game) = cache_snapshot
-                    .iter()
-                    .find(|g| g.id == game_id && !self.config.ignore_game_ids.contains(&g.id))
-                {
-                    return vec![(game.clone(), 1.0)];
+            if let Some(id) = self.config.exact_mappings.get(query) {
+                if let Some(pos) = catalog.position(*id) {
+                    if !self.config.ignore_game_ids.contains(id) {
+                        return vec![(games[pos].clone(), 1.0)];
+                    }
                 }
             }
         }
 
-        // 2. 各クエリの結果を取得してスコアを集計
-        let mut game_scores: HashMap<i32, f32> = HashMap::new();
-
-        for query in queries {
-            let matches = self.get_matches_for_query_with_snapshot(query, cache_snapshot);
-            for (game, score) in matches {
-                // 各ゲームの最高スコアを保持
-                let current_score = game_scores.get(&game.id).unwrap_or(&0.0);
-                game_scores.insert(game.id, current_score.max(score));
+        let index = catalog.manual.get_or_init(|| ManualIndex::new(games));
+        let mut scores: HashMap<usize, f32> = HashMap::new();
+        let mut add = |matches: &Matches| {
+            for &(pos, score) in matches {
+                scores
+                    .entry(pos)
+                    .and_modify(|s| *s = s.max(score))
+                    .or_insert(score);
             }
+        };
+        let mut buffer = CandidateBuffer::default();
+        for query in queries {
+            let query = normalize(query);
+            if let Some(matches) = index.cache.read().unwrap().get(&query) {
+                add(matches);
+                continue;
+            }
+            let matches = index.search(&query, games, &self.config, &mut buffer);
+            add(&matches);
+            let mut cache = index.cache.write().unwrap();
+            // 長時間の起動中に、入力途中の検索語を無制限に残さない。
+            if cache.len() >= 8192 {
+                cache.clear();
+            }
+            cache.insert(query, matches);
         }
 
-        // 3. ゲームIDとスコアを結合して結果を作成
-        let mut candidates: Vec<(AllGameCacheOne, f32)> = game_scores
+        let mut candidates: Vec<_> = scores
             .into_iter()
-            .filter_map(|(game_id, score)| {
-                cache_snapshot
-                    .iter()
-                    .find(|g| g.id == game_id)
-                    .map(|game| (game.clone(), score))
-            })
+            .map(|(pos, score)| (games[pos].clone(), score))
             .collect();
-
-        // スコア順にソート（降順）
-        use std::cmp::Ordering;
-        candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
-
+        candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
         candidates
     }
 
+    fn contains_catalog_titles(&self, changes: &[NewAllGameCacheOne]) -> bool {
+        let catalog = self.catalog.read().unwrap();
+        changes.len() <= catalog.games.len()
+            && changes.iter().all(|game| {
+                catalog
+                    .position(game.id)
+                    .is_some_and(|pos| catalog.games[pos].gamename == game.gamename)
+            })
+    }
+
     fn update_all_game_cache(&self, new_cache: AllGameCache) {
-        if let Ok(mut cache_guard) = self.game_cache.write() {
-            *cache_guard = new_cache;
-        }
-        // クエリキャッシュは無効化（内容が変わるため）
-        self.clear_cache();
-        // 正規化インデックスを再構築
-        if let Ok(cache_guard) = self.game_cache.read() {
-            if let Ok(mut index) = self.scan_titles.write() {
-                *index = super::scan_titles::ScanTitleIndex::new(
-                    &cache_guard,
-                    &self.config.ignore_game_ids,
-                );
-            }
-            let new_index = Self::build_normalized_index(&cache_guard);
-            if let Ok(mut idx) = self.normalized_index.write() {
-                *idx = new_index;
-            }
-            let ng = NGramIndex::build(&cache_guard, 2);
-            if let Ok(mut n) = self.ngram_index.write() {
-                *n = ng;
-            }
-        }
+        let next = Catalog::new(new_cache);
+        let old = std::mem::replace(&mut *self.catalog.write().unwrap(), next);
+        // 大きな索引の解放中は読み取りを止めない。
+        drop(old);
     }
 }
 

@@ -1,7 +1,13 @@
 /// 文字列を正規化する関数
 /// 全角英数字を半角に変換し、小文字化する
 pub fn normalize(s: &str) -> String {
-    let mut result = String::new();
+    if !s
+        .chars()
+        .any(|c| matches!(c, 'Ａ'..='Ｚ' | 'ａ'..='ｚ' | '０'..='９'))
+    {
+        return s.to_lowercase();
+    }
+    let mut result = String::with_capacity(s.len());
     for ch in s.chars() {
         if ch >= 'Ａ' && ch <= 'Ｚ' || ch >= 'ａ' && ch <= 'ｚ' {
             result.push((ch as u32 - 'Ａ' as u32 + 'A' as u32) as u8 as char);

@@ -47,19 +47,7 @@ fn to_pcwstr(str: &str) -> PCWSTR {
     PCWSTR::from_raw(str.to_wide_null_terminated().as_ptr())
 }
 
-pub fn normalize(s: &str) -> String {
-    let mut result = String::new();
-    for ch in s.chars() {
-        if ch >= 'Ａ' && ch <= 'Ｚ' || ch >= 'ａ' && ch <= 'ｚ' {
-            result.push((ch as u32 - 'Ａ' as u32 + 'A' as u32) as u8 as char);
-        } else if ch >= '０' && ch <= '９' {
-            result.push((ch as u32 - '０' as u32 + '0' as u32) as u8 as char);
-        } else {
-            result.push(ch);
-        }
-    }
-    result.to_lowercase()
-}
+pub use crate::game_matcher::normalize;
 
 pub fn get_url_file_icon_path(url_file_path: &str) -> anyhow::Result<Option<String>> {
     let ini_contents = std::fs::read_to_string(url_file_path)?;

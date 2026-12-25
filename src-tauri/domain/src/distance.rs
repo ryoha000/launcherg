@@ -72,15 +72,11 @@ impl Distance {
     pub fn onp_bounded(&self, max_distance: usize) -> Option<usize> {
         let offset: isize = (self.m as isize) + 1;
         let delta: isize = (self.n as isize) - (self.m as isize);
-        let mut fp = vec![-1; self.m + self.n + 3];
-
         // 事前に長さ差で到達不能を判定
-        if delta < 0 {
-            return None;
-        }
         if (delta as usize) > max_distance {
             return None;
         }
+        let mut fp = vec![-1; self.m + self.n + 3];
 
         let mut p: isize = 0;
         loop {
@@ -133,19 +129,70 @@ pub fn get_comparable_distance_bounded(a: &str, b: &str, min_similarity: f32) ->
         return Some(1.0);
     }
 
-    // s = 1 - d/max_len > min_similarity を満たす整数 d の最大値
-    let raw = (1.0 - min_similarity) * (max_len as f32);
-    let mut d_max = raw.floor() as isize;
-    if (raw - (d_max as f32)).abs() < 1e-6 {
-        d_max -= 1;
-    }
-    if d_max < 0 {
-        d_max = 0;
-    }
-
-    let d = distance.onp_bounded(d_max as usize)?;
+    let d = distance.onp_bounded(distance_limit(max_len, min_similarity))?;
     let score = 1.0 - (d as f32 / max_len as f32);
     Some(score)
+}
+
+/// 同じ検索語と多数の作品名を比較する。正のスコアが同じときは先頭の候補を返す。
+pub fn nearest_index<'a>(
+    query: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<(usize, f32)> {
+    let length = query.chars().count();
+    let mut positions = std::collections::HashMap::<char, u128>::new();
+    if length <= u128::BITS as usize {
+        for (pos, ch) in query.chars().enumerate() {
+            *positions.entry(ch).or_default() |= 1u128 << pos;
+        }
+    }
+
+    let mut best = 0.0f32;
+    let mut winner = None;
+    for (index, name) in candidates.into_iter().enumerate() {
+        if query == name {
+            return Some((index, 1.0));
+        }
+        let size = name.chars().count();
+        let max_len = length.max(size);
+        // 浮動小数点の丸めによる境界の取りこぼしを避け、最後は実際のスコアを比較する。
+        let limit = ((1.0 - best) * max_len as f32).ceil() as usize;
+        if length.abs_diff(size) > limit {
+            continue;
+        }
+        let distance = if length <= u128::BITS as usize {
+            // ビット並列 LCS。各行で最長共通部分列の長さが増える位置だけを記録する。
+            // 挿入・削除の距離は両文字数の合計から共通部分の文字数を2回引いた値。
+            let mut row = 0u128;
+            for ch in name.chars() {
+                let matches = row | positions.get(&ch).copied().unwrap_or(0);
+                row = matches & !matches.wrapping_sub((row << 1) | 1);
+            }
+            length + size - 2 * row.count_ones() as usize
+        } else {
+            let Some(d) = Distance::new(query, name).onp_bounded(limit) else {
+                continue;
+            };
+            d
+        };
+        let score = 1.0 - distance as f32 / max_len as f32;
+        if score > best {
+            best = score;
+            winner = Some((index, score));
+        }
+    }
+    winner
+}
+
+/// s = 1 - d/max_len > min_similarity を満たす整数 d の最大値。
+pub(crate) fn distance_limit(max_len: usize, min_similarity: f32) -> usize {
+    let raw = (1.0 - min_similarity) * max_len as f32;
+    let d = raw.floor() as usize;
+    if (raw - d as f32).abs() < 1e-6 {
+        d.saturating_sub(1)
+    } else {
+        d
+    }
 }
 
 #[cfg(test)]

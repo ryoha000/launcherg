@@ -1,6 +1,7 @@
 use super::normalize;
 use crate::all_game_cache::{AllGameCache, AllGameCacheOne};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 pub type TitleCandidates = Vec<(AllGameCacheOne, f32)>;
 
@@ -33,46 +34,33 @@ pub fn rank_scan_titles(
     let threshold = max_score;
     let mut intersection: Option<HashSet<i32>> = None;
     let mut games = HashMap::new();
-    for (_, matches) in found {
-        // 別の情報源に正式名がある場合、弱い副題省略だけの情報源は対抗票にしない。
-        // 同じ情報源の正式名と版候補は併記し、版の曖昧さは残す。
-        if max_score >= 1.0 && !matches.iter().any(|(_, score)| *score >= 1.0) {
-            continue;
+    for (source, matches) in found {
+        // 弱い候補しかない情報源は対抗票にしない。
+        let mut ids = HashSet::new();
+        for (game, score) in matches {
+            if *score >= threshold {
+                ids.insert(game.id);
+                let entry = games.entry(game.id).or_insert((game, 0u8));
+                entry.0 = game;
+                entry.1 |= source;
+            }
         }
-        let ids: HashSet<_> = matches
-            .iter()
-            .filter(|(_, score)| *score >= threshold)
-            .map(|(game, _)| game.id)
-            .collect();
         if ids.is_empty() {
             continue;
         }
-        intersection = Some(match intersection {
-            Some(previous) => previous.intersection(&ids).copied().collect(),
-            None => ids,
-        });
-        for (game, score) in matches {
-            if *score >= threshold {
-                games.insert(game.id, game.clone());
-            }
+        if let Some(common) = &mut intersection {
+            common.retain(|id| ids.contains(id));
+        } else {
+            intersection = Some(ids);
         }
     }
     let ids = intersection.unwrap_or_default();
-    let mut catalog: Vec<_> = ids.iter().filter_map(|id| games.get(id)).cloned().collect();
-    if catalog.is_empty() {
-        catalog = games.values().cloned().collect();
-    }
-    // 一致度が同じなら独立した情報源の多さを優先する。
-    // 製品情報・正規リンク名を内部EXE名より重くし、同点でも安定して1件を選ぶ。
-    let rank = |id| {
-        let bits = found
-            .iter()
-            .filter(|(_, matches)| {
-                matches
-                    .iter()
-                    .any(|(game, score)| game.id == id && *score >= threshold)
-            })
-            .fold(0u8, |bits, (source, _)| bits | source);
+    let mut catalog: Vec<_> = games
+        .into_values()
+        .filter(|(game, _)| ids.is_empty() || ids.contains(&game.id))
+        .collect();
+    // 比較のたびに全候補を走査せず、集計済みの情報源を使う。
+    let rank = |bits: u8| {
         (
             bits.count_ones(),
             bits & 16 != 0,
@@ -81,39 +69,50 @@ pub fn rank_scan_titles(
             bits & 8 != 0,
         )
     };
-    catalog.sort_by(|a, b| {
+    catalog.sort_unstable_by(|(a, a_sources), (b, b_sources)| {
         prefer(b.id)
             .cmp(&prefer(a.id))
-            .then_with(|| rank(b.id).cmp(&rank(a.id)))
+            .then_with(|| rank(*b_sources).cmp(&rank(*a_sources)))
             .then_with(|| a.id.cmp(&b.id))
     });
     RankedTitles {
-        catalog,
+        catalog: catalog.into_iter().map(|(game, _)| game.clone()).collect(),
         agreeing_ids: ids.len(),
         max_score,
     }
 }
 
 pub fn resolve_purchase_title(matches: TitleCandidates) -> Option<i32> {
-    rank_scan_titles(&[(0, matches)], |_| false)
-        .unique_match()
-        .map(|game| game.id)
+    // 入力元が購入タイトル1つなら、最高得点の作品IDが一意かを見るだけでよい。
+    let best = matches
+        .iter()
+        .map(|(_, score)| *score)
+        .fold(0.0f32, f32::max);
+    let mut ids = matches
+        .iter()
+        .filter(|(_, score)| *score >= best)
+        .map(|(game, _)| game.id);
+    let first = ids.next()?;
+    ids.all(|id| id == first).then_some(first)
 }
 
 /// 記号や空白の表記差だけを吸収する。数字・追加の語は削らない。
 fn key(value: &str) -> String {
-    normalize(&split_installation_annotations(value).0)
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '+' | '&' | '#' | '%'))
-        .collect()
+    comparison_key(value, false)
 }
 
-/// 伏字記号を保持した比較用キー。`●` / `○` は任意1文字のワイルドカードとして扱う。
 fn masked_key(value: &str) -> String {
-    normalize(&split_installation_annotations(value).0)
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '+' | '&' | '#' | '%' | '●' | '○'))
-        .collect()
+    comparison_key(value, true)
+}
+
+fn comparison_key(value: &str, keep_masks: bool) -> String {
+    let mut result = normalize(strip_annotations(value, |_| {}));
+    result.retain(|c| {
+        c.is_alphanumeric()
+            || matches!(c, '+' | '&' | '#' | '%')
+            || (keep_masks && matches!(c, '●' | '○'))
+    });
+    result
 }
 
 fn masked_key_matches(left: &str, right: &str) -> bool {
@@ -180,7 +179,10 @@ pub fn registration_title_score(left: &str, right: &str) -> u8 {
     if left_key.is_empty() || right_key.is_empty() {
         return 0;
     }
-    if left_key == right_key || masked_key_matches(&masked_key(left), &masked_key(right)) {
+    if left_key == right_key
+        || ((left.contains(['●', '○']) || right.contains(['●', '○']))
+            && masked_key_matches(&masked_key(left), &masked_key(right)))
+    {
         return 2;
     }
     let valid_subtitle = |subtitle: &str| {
@@ -223,8 +225,13 @@ pub fn registration_title_score(left: &str, right: &str) -> u8 {
 
 /// インストール状態・配布媒体だけを分離する。続編番号や未知の付記は残す。
 pub fn split_installation_annotations(value: &str) -> (String, Vec<String>) {
-    let mut title = value.trim().to_owned();
     let mut attributes = Vec::new();
+    let title = strip_annotations(value, |note| attributes.push(note.to_owned()));
+    (title.to_owned(), attributes)
+}
+
+fn strip_annotations(value: &str, mut add: impl FnMut(&str)) -> &str {
+    let mut title = value.trim();
     loop {
         let patch = title
             .strip_suffix(')')
@@ -232,16 +239,16 @@ pub fn split_installation_annotations(value: &str) -> (String, Vec<String>) {
             .or_else(|| title.strip_suffix('）').and_then(|s| s.rsplit_once('（')));
         if let Some((base, note)) = patch {
             if note.starts_with("修正パッチ") && note.ends_with("適用済み") {
-                attributes.push(note.to_owned());
-                title = base.trim().to_owned();
+                add(note);
+                title = base.trim();
                 continue;
             }
         }
         // DMM の『ゲーム本編データ・サントラデータ』など、本編を含む配布内容の付記を分離する。
         if let Some((base, note)) = title.strip_suffix('』').and_then(|s| s.rsplit_once('『')) {
             if note.contains("ゲーム本編") && !base.trim().is_empty() {
-                attributes.push(note.to_owned());
-                title = base.trim().to_owned();
+                add(note);
+                title = base.trim();
                 continue;
             }
         }
@@ -254,8 +261,8 @@ pub fn split_installation_annotations(value: &str) -> (String, Vec<String>) {
             "PC版",
         ] {
             if let Some(base) = title.strip_suffix(suffix) {
-                attributes.push(suffix.to_owned());
-                title = base.trim().to_owned();
+                add(suffix);
+                title = base.trim();
                 changed = true;
                 break;
             }
@@ -264,17 +271,21 @@ pub fn split_installation_annotations(value: &str) -> (String, Vec<String>) {
             break;
         }
     }
-    let lower = title.to_lowercase();
-    if let Some(pos) = lower.rfind(" ver") {
-        let version = &lower[pos + 4..];
-        if version.chars().any(|c| c.is_ascii_digit())
-            && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    if let Some((base, suffix)) = title.rsplit_once(' ') {
+        if suffix
+            .get(..3)
+            .is_some_and(|v| v.eq_ignore_ascii_case("ver"))
         {
-            attributes.push(title[pos + 1..].to_owned());
-            title.truncate(pos);
+            let version = &suffix[3..];
+            if version.bytes().any(|c| c.is_ascii_digit())
+                && version.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+            {
+                add(suffix);
+                title = base.trim_end();
+            }
         }
     }
-    (title.trim().to_owned(), attributes)
+    title
 }
 
 /// カタログ未収録の続編・追加版らしい表記を、他の根拠で上書きしない。
@@ -299,38 +310,43 @@ pub fn has_conflicting_title_variant(observed: &str, title: &str) -> bool {
     without_numbers(&observed) == without_numbers(&title)
 }
 
-pub struct ScanTitleIndex(HashMap<String, Vec<(AllGameCacheOne, f32)>>);
+pub struct ScanTitleIndex {
+    catalog: Arc<AllGameCache>,
+    titles: HashMap<String, Vec<(usize, f32)>>,
+}
 
 impl ScanTitleIndex {
     pub fn new(catalog: &AllGameCache, ignored: &[i32]) -> Self {
-        let mut index: HashMap<String, Vec<(AllGameCacheOne, f32)>> = HashMap::new();
-        for game in catalog.iter().filter(|game| !ignored.contains(&game.id)) {
+        Self::from_shared(Arc::new(catalog.clone()), ignored)
+    }
+
+    pub fn from_shared(catalog: Arc<AllGameCache>, ignored: &[i32]) -> Self {
+        let mut index: HashMap<String, Vec<(usize, f32)>> = HashMap::with_capacity(catalog.len());
+        for (pos, game) in catalog
+            .iter()
+            .enumerate()
+            .filter(|(_, game)| !ignored.contains(&game.id))
+        {
             let full = key(&game.gamename);
             if full.is_empty() {
                 continue;
             }
-            index
-                .entry(full.clone())
-                .or_default()
-                .push((game.clone(), 1.0));
             // カタログに明記された英語別名だけを採用。翻訳・略称は生成しない。
             if let Some((_, alias)) = game.gamename.split_once(['(', '（']) {
                 if let Some(alias) = alias.strip_suffix([')', '）']) {
-                    if alias.chars().any(|c| c.is_ascii_alphabetic())
-                        && alias.chars().all(|c| c.is_ascii())
+                    let lower = alias.to_ascii_lowercase();
+                    if alias.bytes().any(|c| c.is_ascii_alphabetic())
+                        && alias.is_ascii()
                         && ![
                             "steam", "dmm", "dlsite", "windows", "pc", "android", "ios", "mac",
                             "switch", "ps4", "ps5", "vita", "dvd", "cd",
                         ]
-                        .contains(&alias.trim().to_lowercase().as_str())
+                        .contains(&lower.trim())
                         && !["edition", "ver", "version", "patch"]
                             .iter()
-                            .any(|word| alias.to_lowercase().contains(word))
+                            .any(|word| lower.contains(word))
                     {
-                        index
-                            .entry(key(alias))
-                            .or_default()
-                            .push((game.clone(), 1.0));
+                        index.entry(key(alias)).or_default().push((pos, 1.0));
                     }
                 }
             }
@@ -341,7 +357,7 @@ impl ScanTitleIndex {
                     && main.chars().count() >= 8
                     && !starts_with_installment(rest.trim_start_matches([' ', '-', '～', '〜']))
                 {
-                    index.entry(main).or_default().push((game.clone(), 0.9));
+                    index.entry(main).or_default().push((pos, 0.9));
                 }
             }
             // 明示的な副題だけを省略可能とする。同じ主題の別作品も全件保持。
@@ -352,28 +368,40 @@ impl ScanTitleIndex {
                     index
                         .entry(main)
                         .or_default()
-                        .push((game.clone(), if edition { 0.99 } else { 0.95 }));
+                        .push((pos, if edition { 0.99 } else { 0.95 }));
                 }
             }
+            index.entry(full).or_default().push((pos, 1.0));
         }
-        Self(index)
+        Self {
+            catalog,
+            titles: index,
+        }
     }
 
     pub fn find(&self, query: &str) -> Vec<(AllGameCacheOne, f32)> {
-        let mut matches = self.0.get(&key(query)).cloned().unwrap_or_default();
+        let mut matches = self.titles.get(&key(query)).cloned().unwrap_or_default();
         // 入力側だけに副題がある場合も、ローカル登録と同じ作品名判定で照合する。
         if let Some((main, _)) = explicit_subtitle(query) {
-            if let Some(candidates) = self.0.get(&key(main)) {
-                for (game, _) in candidates {
-                    if registration_title_score(query, &game.gamename) == 1 {
-                        matches.push((game.clone(), 0.95));
+            if let Some(candidates) = self.titles.get(&key(main)) {
+                for &(pos, _) in candidates {
+                    if registration_title_score(query, &self.catalog[pos].gamename) == 1 {
+                        matches.push((pos, 0.95));
                     }
                 }
             }
         }
-        matches.sort_by(|a, b| a.0.id.cmp(&b.0.id).then_with(|| b.1.total_cmp(&a.1)));
-        matches.dedup_by_key(|(game, _)| game.id);
+        matches.sort_by(|a, b| {
+            self.catalog[a.0]
+                .id
+                .cmp(&self.catalog[b.0].id)
+                .then_with(|| b.1.total_cmp(&a.1))
+        });
+        matches.dedup_by_key(|(pos, _)| self.catalog[*pos].id);
         matches
+            .into_iter()
+            .map(|(pos, score)| (self.catalog[pos].clone(), score))
+            .collect()
     }
 }
 

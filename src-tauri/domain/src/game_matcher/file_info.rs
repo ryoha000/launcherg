@@ -16,35 +16,30 @@ pub struct FileMatchingInfo {
 /// ファイル名から拡張子を除去
 pub fn get_file_name_without_extension<P>(file_path: P) -> Option<String>
 where
-    P: Into<std::path::PathBuf>,
+    P: AsRef<std::path::Path>,
 {
-    let path_buf: std::path::PathBuf = file_path.into();
-    let path = path_buf.as_path();
-    path.file_stem()
+    file_path
+        .as_ref()
+        .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
 }
 
 /// ファイルパスからマッチング用の情報を抽出
 pub fn extract_file_info<P>(filepath: P) -> anyhow::Result<FileMatchingInfo>
 where
-    P: Into<std::path::PathBuf>,
+    P: AsRef<std::path::Path>,
 {
-    let filepath_buf: std::path::PathBuf = filepath.into();
-
-    // 親ディレクトリ名を取得
-    let parent_dir = filepath_buf
+    let filepath = filepath.as_ref();
+    let parent_dir = filepath
         .parent()
-        .and_then(|v| {
-            v.file_name()
-                .and_then(|name| Some(normalize(&name.to_string_lossy().to_string())))
-        })
-        .ok_or(anyhow::anyhow!("cannot get parent directory"))?;
+        .and_then(std::path::Path::file_name)
+        .map(|name| normalize(&name.to_string_lossy()))
+        .ok_or_else(|| anyhow::anyhow!("cannot get parent directory"))?;
 
-    // ファイル名を取得（拡張子なし）
-    let filename = get_file_name_without_extension(filepath_buf.as_path())
-        .ok_or(anyhow::anyhow!("cannot get filename"))?;
-
-    let normalized_filename = normalize(&filename);
+    let normalized_filename = filepath
+        .file_stem()
+        .map(|name| normalize(&name.to_string_lossy()))
+        .ok_or_else(|| anyhow::anyhow!("cannot get filename"))?;
 
     // ゲーム以外のファイルは除外
     if is_not_game(&parent_dir) {

@@ -27,7 +27,7 @@ fn random_japanese_string(rng: &mut impl Rng, len: usize, pool: &[char]) -> Stri
 }
 
 fn build_cache(num: usize, name_len: usize, pool: &[char]) -> AllGameCache {
-    let mut rng = rand::thread_rng();
+    let mut rng = StdRng::seed_from_u64(42);
     let mut v = Vec::with_capacity(num);
     for i in 0..num {
         let gamename = random_japanese_string(&mut rng, name_len, pool);
@@ -61,7 +61,7 @@ fn build_queries(
     name_len: usize,
     pool: &[char],
 ) -> Vec<String> {
-    let mut rng = rand::thread_rng();
+    let mut rng = StdRng::seed_from_u64(43);
     let mut queries: Vec<String> = (0..total)
         .map(|_| random_japanese_string(&mut rng, name_len, pool))
         .collect();
@@ -99,9 +99,7 @@ fn bench_find_candidates(c: &mut Criterion) {
     let mut config = MatcherConfig::default();
     config.similarity_threshold = 0.8; // 既定値に近い
 
-    // 指定のクエリ数
     let sizes = [100, 500];
-    // let sizes = [1_000usize, 5_000, 10_000/* , 50_000, 100_000, 200_000, 500_000 */];
     for &qsize in &sizes {
         let matcher = Matcher::new(cache.clone(), config.clone());
         let queries = build_queries(&cache, qsize, name_len, &pool);
@@ -115,6 +113,58 @@ fn bench_find_candidates(c: &mut Criterion) {
         });
     }
 
+    group.finish();
+
+    let mut group = c.benchmark_group("matcher_catalog");
+    group
+        .sample_size(10)
+        .measurement_time(Duration::from_secs(5));
+    group.bench_function("build_40000", |b| {
+        b.iter_batched(
+            || cache.clone(),
+            |items| Matcher::new(items, config.clone()),
+            criterion::BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("build_and_first_scan_40000", |b| {
+        b.iter_batched(
+            || cache.clone(),
+            |items| {
+                let matcher = Matcher::new(items, config.clone());
+                let results = matcher.find_scan_candidates(&cache[0].gamename);
+                (matcher, results)
+            },
+            criterion::BatchSize::PerIteration,
+        );
+    });
+    let fuzzy = build_queries(&cache, 2, name_len, &pool);
+    group.bench_function("build_and_first_search_40000", |b| {
+        b.iter_batched(
+            || cache.clone(),
+            |items| {
+                let matcher = Matcher::new(items, config.clone());
+                let results = matcher.find_candidates(&fuzzy);
+                (matcher, results)
+            },
+            criterion::BatchSize::PerIteration,
+        );
+    });
+    // カタログの後半にある作品で、キャッシュの有無と完全一致の経路を分けて測る。
+    let matcher = Matcher::new(cache.clone(), config);
+    let exact: Vec<_> = cache
+        .iter()
+        .rev()
+        .take(500)
+        .map(|g| g.gamename.clone())
+        .collect();
+    group.throughput(Throughput::Elements(exact.len() as u64));
+    group.bench_function("exact_500", |b| {
+        b.iter(|| {
+            matcher.clear_cache();
+            matcher.find_candidates(&exact)
+        })
+    });
+    group.bench_function("cached_500", |b| b.iter(|| matcher.find_candidates(&exact)));
     group.finish();
 }
 

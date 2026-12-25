@@ -16,13 +16,7 @@ pub async fn get_game_candidates(
         queries.push(info.filename);
     }
     queries.push(info.parent_dir);
-    let result = modules
-        .game_matcher()
-        .find_candidates(&queries)
-        .into_iter()
-        .map(|(c, _d)| (c.id, c.gamename))
-        .collect();
-    Ok(result)
+    find_candidates(modules.game_matcher().clone(), queries, usize::MAX).await
 }
 
 #[tauri::command]
@@ -31,12 +25,23 @@ pub async fn get_game_candidates_by_name(
     game_name: String,
 ) -> anyhow::Result<Vec<(i32, String)>, CommandError> {
     let normalized_name = domain::game_matcher::normalize(&game_name);
-    let result = modules
-        .game_matcher()
-        .find_candidates(&[normalized_name])
-        .into_iter()
-        .take(20)
-        .map(|(c, _d)| (c.id, c.gamename))
-        .collect();
-    Ok(result)
+    find_candidates(modules.game_matcher().clone(), vec![normalized_name], 20).await
+}
+
+async fn find_candidates(
+    matcher: Arc<dyn domain::game_matcher::GameMatcher + Send + Sync>,
+    queries: Vec<String>,
+    limit: usize,
+) -> anyhow::Result<Vec<(i32, String)>, CommandError> {
+    // 初回検索時の索引構築も含め、非同期ランタイムのスレッドを占有しない。
+    tokio::task::spawn_blocking(move || {
+        matcher
+            .find_candidates(&queries)
+            .into_iter()
+            .take(limit)
+            .map(|(game, _)| (game.id, game.gamename))
+            .collect()
+    })
+    .await
+    .map_err(|error| CommandError::Anyhow(error.into()))
 }
