@@ -253,6 +253,116 @@ export async function commandRemoveRegistryKeys() {
 }
 
 // WorkDetails
+export interface WorkListItemVm {
+  id: string
+  title: string
+  isHidden?: boolean
+  icon?: { path: string }
+  thumbnail?: { path: string, width?: number, height?: number }
+  dmm?: { storeId: string, parentPack?: { storeId: string, category: string, subcategory: string } | null }
+  dlsite?: { storeId: string }
+  likeAt?: string | null
+  installAt?: string | null
+  lastPlayAt?: string | null
+  registeredAt?: string | null
+  erogamescapeId?: number | null
+  gamenameRuby?: string
+  brandname?: string
+  brandnameRuby?: string
+  sellday?: string
+  isNukige?: boolean
+  hasPath?: boolean
+}
+
+interface ImageLocation {
+  directory: string
+  extension: string
+}
+
+// Rust の WorkListItemVm::serialize と同じ順序。空欄は null が届く。
+type WorkListRow = [
+  id: string,
+  title: string,
+  isHidden: boolean,
+  hasPath: boolean,
+  registeredAt: string,
+  dmm: WorkListItemVm['dmm'] | null,
+  dlsite: WorkListItemVm['dlsite'] | null,
+  erogamescapeId: number | null,
+  gamenameRuby: string | null,
+  brandname: string | null,
+  brandnameRuby: string | null,
+  sellday: string | null,
+  isNukige: boolean | null,
+  likeAt: string | null,
+  installAt: string | null,
+  lastPlayAt: string | null,
+  iconLocation: number | null,
+  thumbnailLocation: number | null,
+  thumbnailWidth: number | null,
+  thumbnailHeight: number | null,
+]
+
+interface WorkListResponse {
+  items: WorkListRow[]
+  icons: ImageLocation[]
+  thumbnails: ImageLocation[]
+}
+
+export async function commandGetWorkList(): Promise<WorkListItemVm[]> {
+  const { items, icons, thumbnails } = await invoke<WorkListResponse>('get_work_list')
+  return items.map((row) => {
+    const [
+      id,
+      title,
+      isHidden,
+      hasPath,
+      registeredAt,
+      dmm,
+      dlsite,
+      erogamescapeId,
+      gamenameRuby,
+      brandname,
+      brandnameRuby,
+      sellday,
+      isNukige,
+      likeAt,
+      installAt,
+      lastPlayAt,
+      iconLocation,
+      thumbnailLocation,
+      thumbnailWidth,
+      thumbnailHeight,
+    ] = row
+    const icon = iconLocation == null ? undefined : icons[iconLocation]
+    const thumbnail = thumbnailLocation == null ? undefined : thumbnails[thumbnailLocation]
+    return {
+      id,
+      title,
+      isHidden,
+      hasPath,
+      registeredAt,
+      dmm: dmm ?? undefined,
+      dlsite: dlsite ?? undefined,
+      erogamescapeId: erogamescapeId ?? undefined,
+      gamenameRuby: gamenameRuby ?? undefined,
+      brandname: brandname ?? undefined,
+      brandnameRuby: brandnameRuby ?? undefined,
+      sellday: sellday ?? undefined,
+      isNukige: isNukige ?? undefined,
+      likeAt: likeAt ?? undefined,
+      installAt: installAt ?? undefined,
+      lastPlayAt: lastPlayAt ?? undefined,
+      icon: icon && { path: `${icon.directory}${id}.${icon.extension}` },
+      thumbnail: thumbnail && {
+        path: `${thumbnail.directory}${id}.${thumbnail.extension}`,
+        width: thumbnailWidth ?? undefined,
+        height: thumbnailHeight ?? undefined,
+      },
+    }
+  })
+}
+
 export interface WorkDetailsVm { id: string, isHidden: boolean, title: string, dmm?: { id: number, storeId: string, category: string, subcategory: string, parentPack?: { storeId: string, category: string, subcategory: string } | null }, dlsite?: { id: number, storeId: string, category: string }, erogamescapeId?: number | null, erogamescapeInformation?: { gamenameRuby: string, brandname: string, brandnameRuby: string, sellday: string, isNukige: boolean }, icon?: { path: string } | null, thumbnail?: { path: string, width?: number, height?: number } | null, latestDownloadPath?: { id: number, workId: string, downloadPath: string } | null, originalPath?: string | null, likeAt?: string | null, installAt?: string | null, lastPlayAt?: string | null, registeredAt?: string | null }
 export async function commandGetWorkDetailsAll() {
   return await invoke<WorkDetailsVm[]>('get_work_details_all')

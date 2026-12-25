@@ -1,5 +1,4 @@
-use std::path::Path;
-
+use domain::service::image_paths::ImagePaths;
 use domain::service::save_path_resolver::{DirsSavePathResolver, SavePathResolver};
 
 use crate::domain::works::WorkDetails;
@@ -65,7 +64,9 @@ pub struct ErogamescapeInformationVm {
 #[serde(rename_all = "camelCase")]
 pub struct ThumbnailVm {
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<i32>,
 }
 
@@ -83,19 +84,47 @@ impl From<WorkDetails> for WorkDetailsVm {
 }
 
 impl WorkDetailsVm {
+    pub fn from_list(rows: Vec<WorkDetails>, resolver: &dyn SavePathResolver) -> Vec<Self> {
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let icons = ImagePaths::icons(resolver, rows.len());
+        let thumbnails = ImagePaths::thumbnails(resolver, rows.len());
+        rows.into_iter()
+            .map(|w| {
+                let id = &w.work.id.value;
+                let icon = icons.existing(id).map(|p| p.to_string_lossy().into_owned());
+                let thumbnail = thumbnails
+                    .existing(id)
+                    .map(|p| p.to_string_lossy().into_owned());
+                Self::from_resolved(w, icon, thumbnail)
+            })
+            .collect()
+    }
+
     pub fn from_work_details_with_resolver(
         w: WorkDetails,
         resolver: &dyn SavePathResolver,
     ) -> Self {
-        let legacy_resolver = DirsSavePathResolver::default();
-        let icon_path = pick_existing_path(
-            resolver.icon_png_path(&w.work.id.value),
-            legacy_resolver.icon_png_path(&w.work.id.value),
-        );
-        let thumbnail_path = resolver.thumbnail_path(&w.work.id.value);
+        let id = &w.work.id.value;
+        let icons = ImagePaths::icons(resolver, 1);
+        let icon = icons.existing(id).unwrap_or_else(|| icons.destination(id));
+        let thumbnail = resolver.thumbnail_path(id);
+        Self::from_resolved(
+            w,
+            Some(icon.to_string_lossy().into_owned()),
+            Some(thumbnail),
+        )
+    }
+
+    fn from_resolved(
+        w: WorkDetails,
+        icon_path: Option<String>,
+        thumbnail_path: Option<String>,
+    ) -> Self {
         WorkDetailsVm {
             is_hidden: w.is_hidden,
-            id: w.work.id.value.clone(),
+            id: w.work.id.value,
             title: w.work.title,
             dmm: w.dmm.map(|d| DmmSideVm {
                 id: d.id.value,
@@ -124,43 +153,37 @@ impl WorkDetailsVm {
                 }
             }),
             icon: icon_path.map(|p| IconVm { path: p }),
-            thumbnail: Some(ThumbnailVm {
-                path: thumbnail_path,
+            thumbnail: thumbnail_path.map(|path| ThumbnailVm {
+                path,
                 width: w.thumbnail_size.as_ref().map(|s| s.width),
                 height: w.thumbnail_size.as_ref().map(|s| s.height),
             }),
             latest_download_path: w.latest_download_path.map(|p| LatestWorkDownloadPathVm {
                 id: p.id.value,
-                work_id: p.work_id.value.clone(),
+                work_id: p.work_id.value,
                 download_path: p.download_path,
             }),
-            original_path: w.original_path.clone(),
-            like_at: w
-                .like
-                .as_ref()
-                .map(|l| l.like_at.format("%Y-%m-%d %H:%M:%S").to_string()),
-            install_at: w
-                .install_at
-                .as_ref()
-                .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string()),
-            last_play_at: w
-                .last_play_at
-                .as_ref()
-                .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string()),
-            registered_at: w
-                .registered_at
-                .as_ref()
-                .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string()),
+            original_path: w.original_path,
+            like_at: w.like.map(|like| display_time(like.like_at)),
+            install_at: w.install_at.map(display_time),
+            last_play_at: w.last_play_at.map(display_time),
+            registered_at: w.registered_at.map(display_time),
         }
     }
 }
 
-fn pick_existing_path(current: String, legacy: String) -> Option<String> {
-    if Path::new(&current).exists() {
-        Some(current)
-    } else if Path::new(&legacy).exists() {
-        Some(legacy)
-    } else {
-        Some(current)
+/// 一覧と詳細の両方で、ローカル日時を秒単位の同じ書式で表示する。
+/// NaiveDateTime の標準書式から小数秒だけを除き、項目ごとの書式解析を省く。
+pub(super) fn display_time(date: chrono::DateTime<chrono::Local>) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(19);
+    write!(&mut text, "{}", date.naive_local()).expect("String への書き込み");
+    if let Some(index) = text.find('.') {
+        text.truncate(index);
     }
+    text
 }
+
+#[cfg(test)]
+#[path = "work_details_bench.rs"]
+mod bench;

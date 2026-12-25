@@ -4,7 +4,19 @@ use tauri::State;
 use crate::infrastructure::thumbnail::ThumbnailServiceImpl;
 use crate::interface::error::CommandError;
 use crate::interface::models::work_details::WorkDetailsVm;
+use crate::interface::models::work_list::WorkListVm;
 use crate::interface::module::{Modules, ModulesExt};
+
+#[tauri::command]
+pub async fn get_work_list(
+    modules: State<'_, Arc<Modules>>,
+) -> anyhow::Result<WorkListVm, CommandError> {
+    let rows = modules.work_use_case().list_entries().await?;
+    let resolver = modules.save_path_resolver().clone();
+    tokio::task::spawn_blocking(move || WorkListVm::from_list(rows, resolver.as_ref()))
+        .await
+        .map_err(|error| CommandError::Anyhow(error.into()))
+}
 
 #[tauri::command]
 pub async fn get_work_details_all(
@@ -12,10 +24,9 @@ pub async fn get_work_details_all(
 ) -> anyhow::Result<Vec<WorkDetailsVm>, CommandError> {
     let rows = modules.work_use_case().list_all_details().await?;
     let resolver = modules.save_path_resolver().clone();
-    Ok(rows
-        .into_iter()
-        .map(|w| WorkDetailsVm::from_work_details_with_resolver(w, resolver.as_ref()))
-        .collect())
+    tokio::task::spawn_blocking(move || WorkDetailsVm::from_list(rows, resolver.as_ref()))
+        .await
+        .map_err(|error| CommandError::Anyhow(error.into()))
 }
 
 #[tauri::command]
