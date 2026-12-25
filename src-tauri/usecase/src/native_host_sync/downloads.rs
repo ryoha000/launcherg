@@ -106,12 +106,11 @@ where
         let maybe = self
             .manager
             .run(move |repos| {
-                let sid2 = sid.clone();
                 Box::pin(async move {
                     Ok::<_, anyhow::Error>(
                         repos
                             .dlsite_work()
-                            .find_by_store_id(&sid2)
+                            .find_by_store_id(&sid)
                             .await?
                             .map(|w| w.work_id),
                     )
@@ -195,8 +194,13 @@ where
             .make_unique_work_subdir(&dst_root, work_id.clone())
             .await?;
         if lower.ends_with(".zip") {
-            std::fs::create_dir_all(&dst_dir)?;
-            extract_game_zip(src, &dst_dir)?;
+            let source = src.to_path_buf();
+            let destination = dst_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                std::fs::create_dir_all(&destination)?;
+                extract_game_zip(&source, &destination)
+            })
+            .await??;
         } else if src.is_dir() {
             std::fs::create_dir_all(&dst_root)?;
             std::fs::rename(src, &dst_dir)?;
@@ -234,7 +238,7 @@ where
                 use std::os::windows::process::CommandExt;
                 command.creation_flags(0x08000000);
             }
-            let output = command.output()?;
+            let output = tokio::task::spawn_blocking(move || command.output()).await??;
             anyhow::ensure!(
                 output.status.success(),
                 "アーカイブの展開に失敗しました ({}): {}",
@@ -435,20 +439,26 @@ where
 }
 
 fn extract_game_zip(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(source)?)?;
+    use std::io::{BufReader, BufWriter, Write};
+    let mut archive = zip::ZipArchive::new(BufReader::new(std::fs::File::open(source)?))?;
+    let mut last_dir = PathBuf::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         // Legacy Japanese Windows archives often omit UTF-8 and use CP932.
         let name = match std::str::from_utf8(entry.name_raw()) {
-            Ok(name) => name.to_owned(),
+            Ok(name) => std::borrow::Cow::Borrowed(name),
             Err(_) => {
                 let (name, _, invalid) = encoding_rs::SHIFT_JIS.decode(entry.name_raw());
                 anyhow::ensure!(!invalid, "ZIP内のファイル名を読み取れません");
-                name.into_owned()
+                name
             }
         };
-        let name = name.replace('\\', "/");
-        let relative = Path::new(&name);
+        let name = if name.contains('\\') {
+            std::borrow::Cow::Owned(name.replace('\\', "/"))
+        } else {
+            name
+        };
+        let relative = Path::new(name.as_ref());
         anyhow::ensure!(
             !name.contains([':', '\0'])
                 && relative.components().all(|part| matches!(
@@ -459,17 +469,34 @@ fn extract_game_zip(source: &Path, destination: &Path) -> anyhow::Result<()> {
         );
         let target = destination.join(relative);
         if name.ends_with('/') {
-            std::fs::create_dir_all(target)?;
+            std::fs::create_dir_all(&target)?;
+            last_dir = target;
         } else {
-            if let Some(parent) = target.parent() {
+            if let Some(parent) = target.parent().filter(|path| *path != last_dir) {
                 std::fs::create_dir_all(parent)?;
+                last_dir.clear();
+                last_dir.push(parent);
             }
             let mut file = std::fs::File::create(target)?;
-            std::io::copy(&mut entry, &mut file)?;
+            if entry.size() > 8192 {
+                let mut writer = BufWriter::with_capacity(128 * 1024, file);
+                std::io::copy(&mut entry, &mut writer)?;
+                writer.flush()?;
+            } else {
+                std::io::copy(&mut entry, &mut file)?;
+            }
         }
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "downloads_test.rs"]
+mod archive_test;
+
+#[cfg(test)]
+#[path = "downloads_bench.rs"]
+mod bench;
 
 #[cfg(test)]
 mod tests {
