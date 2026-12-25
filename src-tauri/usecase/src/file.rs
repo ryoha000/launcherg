@@ -27,26 +27,32 @@ impl FileUseCase {
         file.write_all(&decoded_data)?;
         Ok(path)
     }
-    pub fn get_play_time_minutes(&self, work_id: StrId<Work>) -> anyhow::Result<f32> {
-        let path = self.resolver.play_history_jsonl_path(work_id);
 
-        let exist = std::path::Path::new(&path).exists();
-        if !exist {
-            return Ok(0.0);
-        }
-
-        let file = std::fs::File::open(&path)?;
-        let reader = std::io::BufReader::new(file);
-
-        let mut histories = vec![];
-        for line in reader.lines() {
-            if let Ok(line) = line {
-                if let Ok(history) = serde_json::from_str::<PlayHistory>(&line) {
-                    histories.push(history)
+    pub async fn get_play_time_minutes(&self, work_id: StrId<Work>) -> anyhow::Result<f32> {
+        let resolver = self.resolver.clone();
+        tokio::task::spawn_blocking(move || {
+            let path = resolver.play_history_jsonl_path(work_id);
+            let file = match std::fs::File::open(path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0.0),
+                Err(error) => return Err(error.into()),
+            };
+            // 各行のバッファを再利用し、長期間の履歴でもメモリ使用量を一定にする。
+            let mut reader = std::io::BufReader::new(file);
+            let mut line = Vec::new();
+            let mut minutes = 0.0;
+            while reader.read_until(b'\n', &mut line)? != 0 {
+                if let Ok(history) = serde_json::from_slice::<PlayHistory>(&line) {
+                    minutes += history.minutes;
                 }
+                line.clear();
             }
-        }
-
-        Ok(histories.into_iter().map(|v| v.minutes).sum())
+            Ok(minutes)
+        })
+        .await?
     }
 }
+
+#[cfg(test)]
+#[path = "file_test.rs"]
+mod tests;
