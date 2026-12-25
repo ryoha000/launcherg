@@ -72,6 +72,164 @@ async fn fill_missing_thumbnail_sizes_削除済みと取得済みを除外して
 }
 
 #[tokio::test]
+async fn list_unlinked_purchases_両ストアにある未連携作品を一度だけ取得する() {
+    let db = TestDatabase::new().await.unwrap();
+    for sql in [
+        "INSERT INTO works(id,title) VALUES ('a','A'),('b','B'),('c','C'),('d','D')",
+        "INSERT INTO dmm_works(work_id,store_id,category,subcategory) VALUES ('a','1','pc','g'),('b','2','pc','g')",
+        "INSERT INTO dlsite_works(work_id,store_id,category) VALUES ('a','1','pc'),('c','3','pc')",
+        "INSERT INTO work_erogamescape_map(work_id,erogamescape_id) VALUES ('b',1)",
+    ] {
+        sqlx::query(sql).execute(&db.pool).await.unwrap();
+    }
+    let rows = db
+        .sqlite_repository()
+        .work()
+        .list_unlinked_purchases()
+        .await
+        .unwrap();
+    let mut products: Vec<_> = rows
+        .into_iter()
+        .map(|work| (work.id.value, work.title))
+        .collect();
+    products.sort();
+    assert_eq!(
+        products,
+        [("a".into(), "A".into()), ("c".into(), "C".into())]
+    );
+}
+
+#[tokio::test]
+async fn link_unmapped_purchases_状態が変わった作品を除き別作品の共通カタログidも保持する() {
+    let db = TestDatabase::new().await.unwrap();
+    for sql in [
+        "INSERT INTO works(id,title) VALUES ('a','A'),('b','B'),('c','新しい名前'),('d','D'),('e','E')",
+        "INSERT INTO dmm_works(work_id,store_id,category,subcategory) VALUES ('a','1','pc','g'),('b','2','pc','g'),('c','3','pc','g')",
+        "INSERT INTO dlsite_works(work_id,store_id,category) VALUES ('e','5','pc')",
+        "INSERT INTO work_erogamescape_map(work_id,erogamescape_id) VALUES ('b',1)",
+    ] {
+        sqlx::query(sql).execute(&db.pool).await.unwrap();
+    }
+    let mut repo = db.sqlite_repository().work();
+    let batch: Vec<_> = ["a", "a", "b", "c", "d", "e", "deleted"]
+        .into_iter()
+        .map(|id| {
+            (
+                domain::works::Work::new(domain::StrId::new(id.into()), id.to_uppercase()),
+                7,
+            )
+        })
+        .collect();
+    for (input, expected) in [(vec![], 0), (batch.clone(), 2), (batch, 0)] {
+        assert_eq!(repo.link_unmapped_purchases(input).await.unwrap(), expected);
+    }
+    let rows: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT work_id, erogamescape_id FROM work_erogamescape_map ORDER BY work_id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [("a".into(), 7), ("b".into(), 1), ("e".into(), 7)]);
+}
+
+#[tokio::test]
+async fn list_entries_一覧の表示情報が詳細と一致し代表商品と最新パスだけを使う() {
+    // Arrange
+    let db = TestDatabase::new().await.unwrap();
+    for sql in [
+        "INSERT INTO works(id,title,is_hidden) VALUES ('a','作品A',1), ('b','作品B',0), ('c','作品C',0)",
+        "INSERT INTO dmm_works(work_id,store_id,category,subcategory) VALUES ('a','d1','game','pc'), ('a','d2','game','pc')",
+        "INSERT INTO dlsite_works(work_id,store_id,category) VALUES ('a','s1','game'), ('a','s2','game')",
+        "INSERT INTO work_parent_packs(work_id,parent_pack_store_id,parent_pack_category,parent_pack_subcategory) VALUES ('a','pack','digital','pcgame')",
+        "INSERT INTO work_erogamescape_map(work_id,erogamescape_id) VALUES ('a',1), ('b',2)",
+        "INSERT INTO erogamescape_information(id,gamename_ruby,sellday,is_nukige,brandname,brandname_ruby) VALUES (1,'さくひん','2000-03-04',0,'ブランド','ぶらんど')",
+        "INSERT INTO work_likes(work_id,like_at) VALUES ('a','2010-02-03 04:05:06')",
+        "INSERT INTO work_installs(work_id,install_at,original_path) VALUES ('a','2014-05-06 07:08:09','original')",
+        "INSERT INTO work_plays(work_id,last_play_at) VALUES ('a','2020-06-01 11:12:13')",
+        "INSERT INTO work_thumbnails(work_id,thumbnail_width,thumbnail_height) VALUES ('a',123,234), ('b',400,NULL)",
+        "INSERT INTO work_download_paths(work_id,download_path) VALUES ('a','previous'), ('a','current'), ('b','previous'), ('b','')",
+    ] {
+        sqlx::query(sql).execute(&db.pool).await.unwrap();
+    }
+    let mut repo = db.sqlite_repository().work();
+    // Act
+    let entries = repo.list_entries().await.unwrap();
+    // Assert
+    assert_eq!(entries.len(), 3);
+    for (index, (id, hidden, has_path)) in
+        [("a", true, true), ("b", false, false), ("c", false, false)]
+            .into_iter()
+            .enumerate()
+    {
+        let row = &entries[index];
+        let detail = repo
+            .find_details_by_work_id(domain::StrId::new(id.into()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.work, detail.work);
+        assert_eq!(row.is_hidden, hidden);
+        assert_eq!(row.has_path, has_path);
+        assert_eq!(Some(row.registered_at), detail.registered_at);
+        assert_eq!(row.install_at, detail.install_at);
+        assert_eq!(row.last_play_at, detail.last_play_at);
+        assert_eq!(row.like_at, detail.like.map(|v| v.like_at));
+        assert_eq!(
+            row.dmm_store_id,
+            detail.dmm.as_ref().map(|v| v.store_id.clone())
+        );
+        assert_eq!(row.parent_pack, detail.dmm.and_then(|v| v.parent_pack));
+        assert_eq!(row.dlsite_store_id, detail.dlsite.map(|v| v.store_id));
+        assert_eq!(row.erogamescape_id, detail.erogamescape_id);
+        let info = detail.erogamescape_information;
+        assert_eq!(row.is_nukige, info.as_ref().map(|v| v.is_nukige));
+        assert_eq!(
+            row.gamename_ruby,
+            info.as_ref().map(|v| v.gamename_ruby.clone())
+        );
+        assert_eq!(row.brandname, info.as_ref().map(|v| v.brandname.clone()));
+        assert_eq!(
+            row.brandname_ruby,
+            info.as_ref().map(|v| v.brandname_ruby.clone())
+        );
+        assert_eq!(row.sellday, info.map(|v| v.sellday));
+        assert_eq!(
+            row.thumbnail_size.as_ref().map(|s| (s.width, s.height)),
+            detail.thumbnail_size.map(|s| (s.width, s.height))
+        );
+    }
+}
+
+#[tokio::test]
+async fn list_all_details_複数ストアの商品が重複しても詳細と同じ代表商品を一件だけ返す() {
+    let db = TestDatabase::new().await.unwrap();
+    for statement in [
+        "INSERT INTO works(id, title) VALUES ('w','作品')",
+        "INSERT INTO dmm_works(work_id,store_id,category,subcategory) VALUES ('w','d1','a','b'), ('w','d2','a','b')",
+        "INSERT INTO dlsite_works(work_id,store_id,category) VALUES ('w','s1','c'), ('w','s2','c')",
+        "INSERT INTO work_download_paths(work_id,download_path) VALUES ('w','old'), ('w','new')",
+    ] {
+        sqlx::query(statement).execute(&db.pool).await.unwrap();
+    }
+    let mut work = db.sqlite_repository().work();
+    let list = work.list_all_details().await.unwrap();
+    let detail = work
+        .find_details_by_work_id(domain::StrId::new("w".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(list.len(), 1);
+    for row in [&list[0], &detail] {
+        assert_eq!(row.dmm.as_ref().unwrap().store_id, "d1");
+        assert_eq!(row.dlsite.as_ref().unwrap().store_id, "s1");
+        assert_eq!(
+            row.latest_download_path.as_ref().unwrap().download_path,
+            "new"
+        );
+    }
+}
+
+#[tokio::test]
 async fn set_hidden_再同期後も状態を保持し変更分だけを元に戻せる() {
     struct Case {
         targets: Vec<usize>,
@@ -136,7 +294,11 @@ async fn set_hidden_再同期後も状態を保持し変更分だけを元に戻
         for (id, expected) in ids.iter().zip(case.expected) {
             let row = all.iter().find(|row| row.work.id == *id).unwrap();
             assert_eq!(row.is_hidden, expected);
-            let detail = repo.find_details_by_work_id(id.clone()).await.unwrap().unwrap();
+            let detail = repo
+                .find_details_by_work_id(id.clone())
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(detail.is_hidden, expected);
         }
     }

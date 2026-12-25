@@ -42,6 +42,10 @@ pub trait WorkRepository {
     ) -> Result<Vec<WorkRegistrationCandidate>>;
     async fn upsert(&mut self, new_work: &NewWork) -> Result<StrId<Work>>;
     async fn find_by_title(&mut self, title: &str) -> Result<Option<Work>>;
+    async fn list_unlinked_purchases(&mut self) -> Result<Vec<Work>>;
+    /// 照合中に別の連携・改名・削除が行われた作品には書き込まない。
+    async fn link_unmapped_purchases(&mut self, matches: Vec<(Work, i32)>) -> Result<usize>;
+    async fn list_entries(&mut self) -> Result<Vec<crate::works::WorkListEntry>>;
     async fn list_all_details(&mut self) -> Result<Vec<WorkDetails>>;
     async fn find_details_by_work_id(
         &mut self,

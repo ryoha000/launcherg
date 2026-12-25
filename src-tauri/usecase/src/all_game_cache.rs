@@ -2,16 +2,14 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Local};
 
-use domain::all_game_cache::AllGameCacheOne as MatcherAllGameCacheOne;
 use domain::all_game_cache::{AllGameCache, AllGameCacheOneWithThumbnailUrl, NewAllGameCacheOne};
 use domain::game_matcher::{resolve_purchase_title, GameMatcher};
 use domain::repository::{
-    all_game_cache::AllGameCacheRepository,
-    manager::RepositoryManager,
-    works::{DlsiteWorkRepository, DmmWorkRepository, WorkRepository},
+    all_game_cache::AllGameCacheRepository, manager::RepositoryManager, works::WorkRepository,
     RepositoriesExt,
 };
 use std::marker::PhantomData;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 pub struct AllGameCacheUseCase<M, R>
 where
@@ -21,6 +19,8 @@ where
     manager: Arc<M>,
     _marker: PhantomData<R>,
     matcher: Arc<dyn GameMatcher + Send + Sync>,
+    // 更新の直列化と、DB への反映後に読み直しが失敗した場合の再試行を兼ねる。
+    index_dirty: Arc<Mutex<bool>>,
 }
 
 impl<M, R> AllGameCacheUseCase<M, R>
@@ -30,11 +30,7 @@ where
 {
     /// 既存テスト互換のためのデフォルトコンストラクタ（NopMatcher を使用）
     pub fn new(manager: Arc<M>) -> Self {
-        Self {
-            manager,
-            _marker: PhantomData,
-            matcher: Arc::new(NopMatcher),
-        }
+        Self::with_matcher(manager, Arc::new(NopMatcher))
     }
 
     /// 明示的に Matcher を注入して生成
@@ -43,6 +39,7 @@ where
             manager,
             _marker: PhantomData,
             matcher,
+            index_dirty: Arc::default(),
         }
     }
     pub async fn get(&self, id: i32) -> anyhow::Result<Option<AllGameCacheOneWithThumbnailUrl>> {
@@ -53,8 +50,8 @@ where
                         .all_game_cache()
                         .get_by_ids(vec![id])
                         .await?
-                        .first()
-                        .cloned())
+                        .into_iter()
+                        .next())
                 })
             })
             .await
@@ -80,27 +77,33 @@ where
             .await
     }
     pub async fn link_unmapped_dmm_titles(&self) -> anyhow::Result<usize> {
+        // 照合中はメモリ上のカタログの世代だけを固定し、SQLite の書き込みを塞がない。
+        let guard = self.index_dirty.clone().lock_owned().await;
+        let unlinked = self
+            .manager
+            .run(|repos| Box::pin(async move { repos.work().list_unlinked_purchases().await }))
+            .await?;
+        if unlinked.is_empty() {
+            return Ok(0);
+        }
+        let _guard = self.refresh_index_if_needed(guard).await?;
         let matcher = self.matcher.clone();
-        self.manager
-            .run_in_transaction(move |repos| {
-                Box::pin(async move {
-                    let mut linked = 0;
-                    let mut seen = std::collections::HashSet::new();
-                    let mut unlinked = repos.dmm_work().list_unlinked_works().await?;
-                    unlinked.extend(repos.dlsite_work().list_unlinked_works().await?);
-                    for work in unlinked {
-                        if !seen.insert(work.id.value.clone()) {
-                            continue;
-                        }
-                        if let Some(id) =
-                            resolve_purchase_title(matcher.find_scan_candidates(&work.title))
-                        {
-                            repos.work().upsert_erogamescape_map(work.id, id).await?;
-                            linked += 1;
-                        }
-                    }
-                    Ok(linked)
+        let matches: Vec<_> = tokio::task::spawn_blocking(move || {
+            unlinked
+                .into_iter()
+                .filter_map(|work| {
+                    let id = resolve_purchase_title(matcher.find_scan_candidates(&work.title))?;
+                    Some((work, id))
                 })
+                .collect()
+        })
+        .await?;
+        if matches.is_empty() {
+            return Ok(0);
+        }
+        self.manager
+            .run(move |repos| {
+                Box::pin(async move { repos.work().link_unmapped_purchases(matches).await })
             })
             .await
     }
@@ -116,25 +119,41 @@ where
         if cache.is_empty() {
             return Ok(());
         }
+        // DB の更新順とメモリ上の索引の世代を一致させる。検索は旧世代のまま継続可能。
+        let mut dirty = self.index_dirty.clone().lock_owned().await;
+        if !*dirty && !self.matcher.contains_catalog_titles(&cache) {
+            // DB のコミット直後に呼び出し元がキャンセルされても、次の照合で復旧できる。
+            *dirty = true;
+        }
         let ids: Vec<i32> = cache.iter().map(|v| v.id).collect();
         self.manager
             .run_in_transaction(move |repos| {
-                let cache_clone = cache.clone();
                 Box::pin(async move {
                     repos.all_game_cache().delete_by_ids(ids).await?;
-                    repos.all_game_cache().update(cache_clone).await
+                    repos.all_game_cache().update(cache).await
                 })
             })
             .await?;
 
-        // 変更を GameMatcher へ反映
-        let all = self.get_all_game_cache().await?;
-        let passthrough: Vec<MatcherAllGameCacheOne> = all
-            .into_iter()
-            .map(|g| MatcherAllGameCacheOne::new(g.id, g.gamename))
-            .collect();
-        self.matcher.update_all_game_cache(passthrough);
+        drop(self.refresh_index_if_needed(dirty).await?);
         Ok(())
+    }
+
+    async fn refresh_index_if_needed(
+        &self,
+        mut dirty: OwnedMutexGuard<bool>,
+    ) -> anyhow::Result<OwnedMutexGuard<bool>> {
+        if *dirty {
+            let all = self.get_all_game_cache().await?;
+            let matcher = self.matcher.clone();
+            dirty = tokio::task::spawn_blocking(move || {
+                matcher.update_all_game_cache(all);
+                *dirty = false;
+                dirty
+            })
+            .await?;
+        }
+        Ok(dirty)
     }
 
     pub async fn search_games_by_name(

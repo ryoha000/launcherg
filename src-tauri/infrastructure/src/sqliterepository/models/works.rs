@@ -34,10 +34,7 @@ pub struct WorkDetailsRow {
     pub parent_dmm_store_id: Option<String>,
     pub parent_dmm_category: Option<String>,
     pub parent_dmm_subcategory: Option<String>,
-    pub egs_id: Option<i64>,
     pub egs_erogamescape_id: Option<i32>,
-    pub egs_created_at: Option<sqlx::types::chrono::NaiveDateTime>,
-    pub egs_updated_at: Option<sqlx::types::chrono::NaiveDateTime>,
     // Erogamescape information details (from erogamescape_information)
     pub egs_info_gamename_ruby: Option<String>,
     pub egs_info_brandname: Option<String>,
@@ -72,8 +69,8 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
         let mut details = domain::works::WorkDetails {
             is_hidden: r.is_hidden,
             work: Work {
-                id: StrId::new(r.work_id.clone()),
-                title: r.work_title.clone(),
+                id: StrId::new(r.work_id),
+                title: r.work_title,
             },
             dmm: None,
             dlsite: None,
@@ -84,7 +81,7 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
             install_at: r
                 .install_install_at
                 .map(|v| v.and_utc().with_timezone(&chrono::Local)),
-            original_path: r.install_original_path.clone(),
+            original_path: r.install_original_path,
             last_play_at: r
                 .play_last_play_at
                 .map(|v| v.and_utc().with_timezone(&chrono::Local)),
@@ -95,14 +92,14 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
         if let Some(dmm_id) = r.dmm_id {
             details.dmm = Some(DmmWork {
                 id: Id::new(dmm_id as i32),
-                work_id: StrId::new(r.work_id.clone()),
+                work_id: details.work.id.clone(),
                 store_id: r.dmm_store_id.unwrap_or_default(),
                 category: r.dmm_category.unwrap_or_default(),
                 subcategory: r.dmm_subcategory.unwrap_or_default(),
                 parent_pack: match (
-                    r.parent_dmm_store_id.clone(),
-                    r.parent_dmm_category.clone(),
-                    r.parent_dmm_subcategory.clone(),
+                    r.parent_dmm_store_id,
+                    r.parent_dmm_category,
+                    r.parent_dmm_subcategory,
                 ) {
                     (Some(store_id), Some(category), Some(subcategory)) => {
                         Some(domain::works::DmmPackKey {
@@ -117,10 +114,10 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
         }
 
         if let Some(path_id) = r.latest_path_id {
-            if let Some(download_path) = r.latest_path_download_path.clone() {
+            if let Some(download_path) = r.latest_path_download_path {
                 details.latest_download_path = Some(domain::work_download_path::WorkDownloadPath {
                     id: Id::new(path_id as i32),
-                    work_id: StrId::new(r.work_id.clone()),
+                    work_id: details.work.id.clone(),
                     download_path,
                 });
             }
@@ -129,7 +126,7 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
         if let Some(dl_id) = r.dlsite_id {
             details.dlsite = Some(DlsiteWork {
                 id: Id::new(dl_id as i32),
-                work_id: StrId::new(r.work_id.clone()),
+                work_id: details.work.id.clone(),
                 store_id: r.dlsite_store_id.unwrap_or_default(),
                 category: r.dlsite_category.unwrap_or_default(),
             });
@@ -146,10 +143,10 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
                 Some(created_at),
                 Some(updated_at),
             ) = (
-                r.egs_info_gamename_ruby.clone(),
-                r.egs_info_brandname.clone(),
-                r.egs_info_brandname_ruby.clone(),
-                r.egs_info_sellday.clone(),
+                r.egs_info_gamename_ruby,
+                r.egs_info_brandname,
+                r.egs_info_brandname_ruby,
+                r.egs_info_sellday,
                 r.egs_info_is_nukige,
                 r.egs_info_created_at,
                 r.egs_info_updated_at,
@@ -173,7 +170,7 @@ impl From<crate::sqliterepository::models::works::WorkDetailsRow> for domain::wo
             {
                 details.like = Some(domain::works::WorkLike {
                     id: Id::new(like_id as i32),
-                    work_id: StrId::new(r.work_id.clone()),
+                    work_id: details.work.id.clone(),
                     like_at: like_at.and_utc().with_timezone(&chrono::Local),
                     created_at: created.and_utc().with_timezone(&chrono::Local),
                     updated_at: updated.and_utc().with_timezone(&chrono::Local),

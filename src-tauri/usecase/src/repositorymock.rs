@@ -202,6 +202,22 @@ impl domain::repository::works::WorkRepository for TestRepositories {
     async fn find_by_title(&mut self, title: &str) -> anyhow::Result<Option<domain::works::Work>> {
         self.work.lock().await.find_by_title(title).await
     }
+    async fn list_unlinked_purchases(&mut self) -> anyhow::Result<Vec<domain::works::Work>> {
+        self.work.lock().await.list_unlinked_purchases().await
+    }
+    async fn link_unmapped_purchases(
+        &mut self,
+        matches: Vec<(domain::works::Work, i32)>,
+    ) -> anyhow::Result<usize> {
+        self.work
+            .lock()
+            .await
+            .link_unmapped_purchases(matches)
+            .await
+    }
+    async fn list_entries(&mut self) -> anyhow::Result<Vec<domain::works::WorkListEntry>> {
+        self.work.lock().await.list_entries().await
+    }
     async fn list_all_details(&mut self) -> anyhow::Result<Vec<domain::works::WorkDetails>> {
         self.work.lock().await.list_all_details().await
     }

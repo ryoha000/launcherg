@@ -3,6 +3,64 @@ use domain::all_game_cache::NewAllGameCacheOne;
 use domain::repository::{all_game_cache::AllGameCacheRepository, RepositoriesExt};
 
 #[tokio::test]
+async fn get_all_空の辞書と特殊文字を含む作品名をそのまま読み取る() {
+    let db = TestDatabase::new().await.unwrap();
+    let mut cache = db.sqlite_repository().all_game_cache();
+    assert!(cache.get_all().await.unwrap().is_empty());
+    let cases = [
+        (-3, ""),
+        (0, "空白 \t 改行 \r\n \0 末尾"),
+        (5, "「あ」🌸\\\\quoted\"name"),
+        (i32::MAX, "[1, \"別の作品\"]"),
+    ];
+    cache
+        .update(
+            cases
+                .iter()
+                .map(|(id, name)| {
+                    NewAllGameCacheOne::new(
+                        *id,
+                        name.to_string(),
+                        "https://example.invalid/".into(),
+                    )
+                })
+                .collect(),
+        )
+        .await
+        .unwrap();
+    let mut rows = cache.get_all().await.unwrap();
+    rows.sort_by_key(|row| row.id);
+    assert_eq!(rows.len(), cases.len());
+    for (row, (id, name)) in rows.iter().zip(cases) {
+        assert_eq!((row.id, row.gamename.as_str()), (id, name));
+    }
+}
+
+#[tokio::test]
+async fn get_by_idsとdelete_by_ids_sqliteのバインド上限を超えても重複なく処理できる() {
+    let db = TestDatabase::new().await.unwrap();
+    let mut cache = db.sqlite_repository().all_game_cache();
+    cache
+        .update(
+            (1..=2001)
+                .map(|id| NewAllGameCacheOne::new(id, id.to_string(), String::new()))
+                .collect(),
+        )
+        .await
+        .unwrap();
+    let mut ids = (2..=40_000).collect::<Vec<_>>();
+    ids.push(2);
+
+    let found = cache.get_by_ids(ids.clone()).await.unwrap();
+    cache.delete_by_ids(ids).await.unwrap();
+    let remaining = cache.get_all().await.unwrap();
+
+    assert_eq!(found.len(), 2000);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, 1);
+}
+
+#[tokio::test]
 async fn all_game_cache_normal_flows() {
     let test_db = TestDatabase::new().await.unwrap();
     let repo = test_db.sqlite_repository();

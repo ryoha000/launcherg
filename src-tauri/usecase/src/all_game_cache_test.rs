@@ -243,6 +243,145 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn update_all_game_cache_画像だけなら全件取得せず改名と同時更新は順に反映する() {
+        use domain::game_matcher::{GameMatcher, Matcher};
+        use std::sync::Arc;
+
+        let mut repo = MockAllGameCacheRepository::new();
+        repo.expect_delete_by_ids()
+            .times(3)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        repo.expect_update()
+            .times(3)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        let mut titles = ["改名一", "改名二"].into_iter();
+        repo.expect_get_all().times(2).returning(move || {
+            let title = titles.next().unwrap();
+            Box::pin(async move { Ok(vec![AllGameCacheOne::new(1, title.into())]) })
+        });
+        let mut repos = TestRepositories::default();
+        repos.set_all_game_cache(repo);
+        let matcher = Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
+            1,
+            "Test Game 1".into(),
+        )]));
+        let uc = AllGameCacheUseCase::with_matcher(
+            Arc::new(crate::repositorymock::TestRepositoryManager::new(repos)),
+            matcher.clone(),
+        );
+        uc.update_all_game_cache(vec![create_test_new_cache_one(1)])
+            .await
+            .unwrap();
+        let renamed = |title: &str| NewAllGameCacheOne::new(1, title.into(), String::new());
+        let (a, b) = tokio::join!(
+            uc.update_all_game_cache(vec![renamed("改名一")]),
+            uc.update_all_game_cache(vec![renamed("改名二")]),
+        );
+        a.unwrap();
+        b.unwrap();
+        assert!(matcher.contains_catalog_titles(&[renamed("改名二")]));
+    }
+
+    #[tokio::test]
+    async fn update_all_game_cache_再読込失敗後は画像更新時にも最新の索引を復元する() {
+        use domain::game_matcher::{GameMatcher, Matcher};
+        use std::sync::Arc;
+        let mut repo = MockAllGameCacheRepository::new();
+        repo.expect_delete_by_ids()
+            .times(2)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        repo.expect_update()
+            .times(2)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        repo.expect_get_all()
+            .times(1)
+            .returning(|| Box::pin(async { anyhow::bail!("読み取り失敗") }));
+        repo.expect_get_all().times(1).returning(|| {
+            Box::pin(async {
+                Ok(vec![
+                    AllGameCacheOne::new(1, "Test Game 1".into()),
+                    AllGameCacheOne::new(2, "Test Game 2".into()),
+                ])
+            })
+        });
+        let mut repos = TestRepositories::default();
+        repos.set_all_game_cache(repo);
+        let matcher = Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
+            1,
+            "Test Game 1".into(),
+        )]));
+        let uc = AllGameCacheUseCase::with_matcher(
+            Arc::new(crate::repositorymock::TestRepositoryManager::new(repos)),
+            matcher.clone(),
+        );
+        assert!(uc
+            .update_all_game_cache(vec![create_test_new_cache_one(2)])
+            .await
+            .is_err());
+        uc.update_all_game_cache(vec![create_test_new_cache_one(1)])
+            .await
+            .unwrap();
+        assert!(matcher.contains_catalog_titles(&[create_test_new_cache_one(2)]));
+    }
+
+    #[tokio::test]
+    async fn link_unmapped_dmm_titles_再読込失敗後に古い作品へ紐付けない() {
+        use domain::game_matcher::Matcher;
+        use domain::{works::Work, StrId};
+        use std::sync::Arc;
+
+        let mut repo = MockAllGameCacheRepository::new();
+        repo.expect_delete_by_ids()
+            .once()
+            .returning(|_| Box::pin(async { Ok(()) }));
+        repo.expect_update()
+            .once()
+            .returning(|_| Box::pin(async { Ok(()) }));
+        repo.expect_get_all()
+            .once()
+            .returning(|| Box::pin(async { anyhow::bail!("読み取り失敗") }));
+        repo.expect_get_all().once().returning(|| {
+            Box::pin(async { Ok(vec![AllGameCacheOne::new(2, "冬の物語".into())]) })
+        });
+        let mut repos = TestRepositories::default();
+        repos.set_all_game_cache(repo);
+        repos
+            .work
+            .lock()
+            .await
+            .expect_list_unlinked_purchases()
+            .once()
+            .returning(|| {
+                Box::pin(async {
+                    Ok(vec![Work::new(
+                        StrId::new("local".into()),
+                        "冬の物語".into(),
+                    )])
+                })
+            });
+        repos
+            .work
+            .lock()
+            .await
+            .expect_link_unmapped_purchases()
+            .once()
+            .withf(|v| v.len() == 1 && v[0].1 == 2)
+            .returning(|_| Box::pin(async { Ok(1) }));
+        let matcher = Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
+            1,
+            "冬の物語".into(),
+        )]));
+        let uc = AllGameCacheUseCase::with_matcher(
+            Arc::new(crate::repositorymock::TestRepositoryManager::new(repos)),
+            matcher,
+        );
+
+        let update = vec![NewAllGameCacheOne::new(2, "冬の物語".into(), String::new())];
+        assert!(uc.update_all_game_cache(update).await.is_err());
+        assert_eq!(uc.link_unmapped_dmm_titles().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
     async fn test_update_all_game_cache_empty() {
         use std::sync::Arc;
 

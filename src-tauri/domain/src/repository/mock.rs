@@ -162,6 +162,22 @@ impl crate::repository::works::WorkRepository for TestRepositories {
     async fn find_by_title(&mut self, title: &str) -> anyhow::Result<Option<crate::works::Work>> {
         self.work.lock().await.find_by_title(title).await
     }
+    async fn list_unlinked_purchases(&mut self) -> anyhow::Result<Vec<crate::works::Work>> {
+        self.work.lock().await.list_unlinked_purchases().await
+    }
+    async fn link_unmapped_purchases(
+        &mut self,
+        matches: Vec<(crate::works::Work, i32)>,
+    ) -> anyhow::Result<usize> {
+        self.work
+            .lock()
+            .await
+            .link_unmapped_purchases(matches)
+            .await
+    }
+    async fn list_entries(&mut self) -> anyhow::Result<Vec<crate::works::WorkListEntry>> {
+        self.work.lock().await.list_entries().await
+    }
     async fn list_all_details(&mut self) -> anyhow::Result<Vec<crate::works::WorkDetails>> {
         self.work.lock().await.list_all_details().await
     }

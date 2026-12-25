@@ -37,6 +37,12 @@ where
     W: WindowsExt + Send + Sync + 'static,
     RS: WorkRegistrationService + Send + Sync + 'static,
 {
+    pub async fn list_entries(&self) -> anyhow::Result<Vec<domain::works::WorkListEntry>> {
+        self.manager
+            .run(|repos| Box::pin(async move { repos.work().list_entries().await }))
+            .await
+    }
+
     pub async fn list_all_details(&self) -> anyhow::Result<Vec<WorkDetails>> {
         self.manager
             .run(|repos| Box::pin(async move { repos.work().list_all_details().await }))

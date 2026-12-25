@@ -59,6 +59,28 @@ pub struct NewWork {
     pub title: String,
 }
 
+/// 一覧と絞り込みに必要な情報。ファイルパスや各関連行の更新履歴は詳細表示時だけ取得する。
+#[derive(Debug)]
+pub struct WorkListEntry {
+    pub work: Work,
+    pub is_hidden: bool,
+    pub dmm_store_id: Option<String>,
+    pub parent_pack: Option<DmmPackKey>,
+    pub dlsite_store_id: Option<String>,
+    pub erogamescape_id: Option<i32>,
+    pub gamename_ruby: Option<String>,
+    pub brandname: Option<String>,
+    pub brandname_ruby: Option<String>,
+    pub sellday: Option<String>,
+    pub is_nukige: Option<bool>,
+    pub has_path: bool,
+    pub like_at: Option<DateTime<Local>>,
+    pub install_at: Option<DateTime<Local>>,
+    pub last_play_at: Option<DateTime<Local>>,
+    pub registered_at: DateTime<Local>,
+    pub thumbnail_size: Option<WorkThumbnailSize>,
+}
+
 #[derive(new, Clone, Debug, Serialize, Deserialize)]
 pub struct WorkDetails {
     #[new(default)]

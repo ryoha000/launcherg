@@ -1,11 +1,12 @@
 use chrono::{DateTime, Local};
 use domain::{
-    all_game_cache::{AllGameCache, AllGameCacheOneWithThumbnailUrl, NewAllGameCacheOne},
+    all_game_cache::{
+        AllGameCache, AllGameCacheOne, AllGameCacheOneWithThumbnailUrl, NewAllGameCacheOne,
+    },
     repository::all_game_cache::AllGameCacheRepository,
 };
 use sqlx::Row;
 
-use crate::sqliterepository::models::all_game_cache::AllGameCacheTable;
 use crate::sqliterepository::sqliterepository::RepositoryImpl;
 
 impl AllGameCacheRepository for RepositoryImpl<domain::all_game_cache::AllGameCache> {
@@ -13,22 +14,18 @@ impl AllGameCacheRepository for RepositoryImpl<domain::all_game_cache::AllGameCa
         &mut self,
         ids: Vec<i32>,
     ) -> anyhow::Result<Vec<AllGameCacheOneWithThumbnailUrl>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let rows = self
             .executor
             .with_conn(|conn| {
                 Box::pin(async move {
-                    let mut builder = sqlx::query_builder::QueryBuilder::new(
-                        "SELECT id, gamename, thumbnail_url from all_game_caches WHERE id IN (",
-                    );
-                    {
-                        let mut separated = builder.separated(", ");
-                        for id in ids.iter() {
-                            separated.push_bind(id);
-                        }
-                    }
-                    builder.push(")");
-                    let query = builder.build();
-                    let rows = query.fetch_all(conn).await?;
+                    let rows = sqlx::query(
+                        "SELECT id, gamename, thumbnail_url FROM all_game_caches WHERE id IN (SELECT value FROM json_each(?))",
+                    )
+                    .bind(serde_json::to_string(&ids)?)
+                    .fetch_all(conn).await?;
                     Ok::<Vec<sqlx::sqlite::SqliteRow>, anyhow::Error>(rows)
                 })
             })
@@ -53,19 +50,24 @@ impl AllGameCacheRepository for RepositoryImpl<domain::all_game_cache::AllGameCa
     }
 
     async fn get_all(&mut self) -> anyhow::Result<AllGameCache> {
-        let rows: Vec<AllGameCacheTable> = self
-            .executor
+        self.executor
             .with_conn(|conn| {
                 Box::pin(async move {
-                    let rows =
-                        sqlx::query_as::<_, AllGameCacheTable>("select * from all_game_caches")
-                            .fetch_all(conn)
-                            .await?;
-                    Ok(rows)
+                    // タイトル辞書は毎回全件を読む。SQLite のワーカースレッドから行単位で
+                    // 受け渡さず、一つのスナップショットをまとめて取得する。
+                    let row = sqlx::query(
+                        "SELECT json_group_array(json_array(id, gamename)) FROM all_game_caches",
+                    )
+                    .fetch_one(conn)
+                    .await?;
+                    let rows: Vec<(i32, String)> = serde_json::from_str(row.try_get(0)?)?;
+                    Ok(rows
+                        .into_iter()
+                        .map(|(id, name)| AllGameCacheOne::new(id, name))
+                        .collect())
                 })
             })
-            .await?;
-        Ok(rows.into_iter().filter_map(|v| v.try_into().ok()).collect())
+            .await
     }
 
     async fn get_last_updated(&mut self) -> anyhow::Result<(i32, DateTime<Local>)> {
@@ -88,26 +90,25 @@ impl AllGameCacheRepository for RepositoryImpl<domain::all_game_cache::AllGameCa
         if cache.is_empty() {
             return Ok(());
         }
-        for c in cache.chunks(1000) {
-            let chunk = c.to_vec();
-            self.executor
-                .with_conn(|conn| {
-                    Box::pin(async move {
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let mut rows = cache.into_iter();
+                    while rows.len() > 0 {
                         let mut qb = sqlx::query_builder::QueryBuilder::new(
                             "INSERT INTO all_game_caches (id, gamename, thumbnail_url) ",
                         );
-                        qb.push_values(chunk, |mut b, new| {
+                        qb.push_values(rows.by_ref().take(1000), |mut b, new| {
                             b.push_bind(new.id);
-                            b.push_bind(new.gamename.clone());
-                            b.push_bind(new.thumbnail_url.clone());
+                            b.push_bind(new.gamename);
+                            b.push_bind(new.thumbnail_url);
                         });
-                        qb.build().execute(conn).await?;
-                        Ok::<(), anyhow::Error>(())
-                    })
+                        qb.build().execute(&mut **conn).await?;
+                    }
+                    Ok(())
                 })
-                .await?;
-        }
-        Ok(())
+            })
+            .await
     }
 
     async fn delete_by_ids(&mut self, ids: Vec<i32>) -> anyhow::Result<()> {
@@ -117,17 +118,12 @@ impl AllGameCacheRepository for RepositoryImpl<domain::all_game_cache::AllGameCa
         self.executor
             .with_conn(|conn| {
                 Box::pin(async move {
-                    let mut qb = sqlx::query_builder::QueryBuilder::new(
-                        "DELETE FROM all_game_caches WHERE id IN (",
-                    );
-                    {
-                        let mut separated = qb.separated(", ");
-                        for id in ids.iter() {
-                            separated.push_bind(id);
-                        }
-                    }
-                    qb.push(")");
-                    qb.build().execute(conn).await?;
+                    sqlx::query(
+                        "DELETE FROM all_game_caches WHERE id IN (SELECT value FROM json_each(?))",
+                    )
+                    .bind(serde_json::to_string(&ids)?)
+                    .execute(conn)
+                    .await?;
                     Ok::<(), anyhow::Error>(())
                 })
             })

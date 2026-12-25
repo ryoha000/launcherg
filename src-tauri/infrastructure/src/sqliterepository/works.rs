@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 
 use domain::repository::work_lnk::{NewWorkLnk, WorkLnk as DomainWorkLnk, WorkLnkRepository};
 use domain::work_link_pending_exe::WorkLinkPendingExeRepository;
@@ -12,12 +11,79 @@ use domain::{
     },
     Id, StrId,
 };
-use sqlx::query_as;
+use sqlx::{query_as, FromRow, Row};
 
 use crate::sqliterepository::{
     models::works::{WorkDetailsRow, WorkLinkPendingExeRow, WorkLnkRow, WorkTable},
     sqliterepository::RepositoryImpl,
 };
+
+// 同じ作品の商品が複数ある場合は各ストアの先に登録した1件を採用し、直積を避ける。
+// ダウンロード先のIDとパスは同じ最新行から取得する。
+const WORK_DETAILS_SELECT: &str = r#"
+    SELECT
+        w.id   as work_id,
+        w.title as work_title,
+        w.is_hidden,
+        COALESCE(ce.created_at, w.created_at) as registered_at,
+        dw.id   as dmm_id,
+        dw.store_id as dmm_store_id,
+        dw.category as dmm_category,
+        dw.subcategory as dmm_subcategory,
+        wpp.parent_pack_store_id as parent_dmm_store_id,
+        wpp.parent_pack_category as parent_dmm_category,
+        wpp.parent_pack_subcategory as parent_dmm_subcategory,
+        wem.erogamescape_id as egs_erogamescape_id,
+        ei.gamename_ruby as egs_info_gamename_ruby,
+        ei.brandname as egs_info_brandname,
+        ei.brandname_ruby as egs_info_brandname_ruby,
+        ei.sellday as egs_info_sellday,
+        ei.is_nukige as egs_info_is_nukige,
+        ei.created_at as egs_info_created_at,
+        ei.updated_at as egs_info_updated_at,
+        wt.thumbnail_width as cet_width,
+        wt.thumbnail_height as cet_height,
+        wi.install_at as install_install_at,
+        wi.original_path as install_original_path,
+        wp.last_play_at as play_last_play_at,
+        lw.id   as dlsite_id,
+        lw.store_id as dlsite_store_id,
+        lw.category as dlsite_category,
+        wdp.id as latest_path_id,
+        wdp.download_path as latest_path_download_path,
+        wl.id as like_id,
+        wl.like_at as like_like_at,
+        wl.created_at as like_created_at,
+        wl.updated_at as like_updated_at
+"#;
+
+// 詳細と一覧の代表商品・最新パスの選択条件は必ず揃える。
+const WORK_DETAILS_FROM: &str = r#"
+    FROM works w
+    -- V3で移行した作品のworks.created_atは移行日時のため、元の登録日時を優先する。
+    LEFT JOIN collection_elements ce ON ce.id = w.id
+    LEFT JOIN dmm_works dw ON dw.id = (
+        SELECT id FROM dmm_works WHERE work_id = w.id ORDER BY id LIMIT 1
+    )
+    LEFT JOIN work_erogamescape_map wem ON wem.work_id = w.id
+    LEFT JOIN erogamescape_information ei ON ei.id = wem.erogamescape_id
+    LEFT JOIN work_thumbnails AS wt ON wt.work_id = w.id
+    LEFT JOIN work_installs AS wi ON wi.work_id = w.id
+    LEFT JOIN work_plays AS wp ON wp.work_id = w.id
+    LEFT JOIN work_parent_packs wpp ON wpp.work_id = w.id
+    LEFT JOIN dlsite_works lw ON lw.id = (
+        SELECT id FROM dlsite_works WHERE work_id = w.id ORDER BY id LIMIT 1
+    )
+    LEFT JOIN work_download_paths wdp ON wdp.id = (
+        SELECT id FROM work_download_paths WHERE work_id = w.id ORDER BY id DESC LIMIT 1
+    )
+    LEFT JOIN work_likes wl ON wl.work_id = w.id
+"#;
+
+const UNLINKED_PURCHASE: &str = "
+    NOT EXISTS (SELECT 1 FROM work_erogamescape_map m WHERE m.work_id = w.id)
+    AND (EXISTS (SELECT 1 FROM dmm_works d WHERE d.work_id = w.id)
+        OR EXISTS (SELECT 1 FROM dlsite_works l WHERE l.work_id = w.id))";
 
 impl WorkRepository for RepositoryImpl<Work> {
     async fn set_hidden(
@@ -175,223 +241,218 @@ impl WorkRepository for RepositoryImpl<Work> {
         Ok(row.map(|t| t.try_into()).transpose()?)
     }
 
-    async fn list_all_details(&mut self) -> anyhow::Result<Vec<WorkDetails>> {
-        let rows = self.executor.with_conn(|conn| {
-            Box::pin(async move {
-                let rows: Vec<WorkDetailsRow> = query_as(
-                    r#"
-                    SELECT 
-                        w.id   as work_id,
-                        w.title as work_title,
-                        w.is_hidden,
-                        COALESCE(ce.created_at, w.created_at) as registered_at,
-                        dw.id   as dmm_id,
-                        dw.store_id as dmm_store_id,
-                        dw.category as dmm_category,
-                        dw.subcategory as dmm_subcategory,
-                        wpp.parent_pack_store_id as parent_dmm_store_id,
-                        wpp.parent_pack_category as parent_dmm_category,
-                        wpp.parent_pack_subcategory as parent_dmm_subcategory,
-                        wem.id as egs_id,
-                        wem.erogamescape_id as egs_erogamescape_id,
-                        wem.created_at as egs_created_at,
-                        wem.updated_at as egs_updated_at,
-                        ei.gamename_ruby as egs_info_gamename_ruby,
-                        ei.brandname as egs_info_brandname,
-                        ei.brandname_ruby as egs_info_brandname_ruby,
-                        ei.sellday as egs_info_sellday,
-                        ei.is_nukige as egs_info_is_nukige,
-                        ei.created_at as egs_info_created_at,
-                        ei.updated_at as egs_info_updated_at,
-                        wt.thumbnail_width as cet_width,
-                        wt.thumbnail_height as cet_height,
-                        wi.install_at as install_install_at,
-                        wi.original_path as install_original_path,
-                        wp.last_play_at as play_last_play_at,
-                        lw.id   as dlsite_id,
-                        lw.store_id as dlsite_store_id,
-                        lw.category as dlsite_category,
-                        (SELECT id FROM work_download_paths wdp WHERE wdp.work_id = w.id ORDER BY id DESC LIMIT 1) as latest_path_id,
-                        (SELECT download_path FROM work_download_paths wdp WHERE wdp.work_id = w.id ORDER BY id DESC LIMIT 1) as latest_path_download_path,
-                        wl.id as like_id,
-                        wl.like_at as like_like_at,
-                        wl.created_at as like_created_at,
-                        wl.updated_at as like_updated_at
-                    FROM works w
-                    -- V3で移行した作品のworks.created_atは移行日時のため、元の登録日時を優先する。
-                    LEFT JOIN collection_elements ce ON ce.id = w.id
-                    LEFT JOIN dmm_works dw ON dw.work_id = w.id
-                    LEFT JOIN work_erogamescape_map wem ON wem.work_id = w.id
-                    LEFT JOIN erogamescape_information ei ON ei.id = wem.erogamescape_id
-                    LEFT JOIN work_thumbnails AS wt ON wt.work_id = w.id
-                    LEFT JOIN work_installs AS wi ON wi.work_id = w.id
-                    LEFT JOIN work_plays AS wp ON wp.work_id = w.id
-                    LEFT JOIN work_parent_packs wpp ON wpp.work_id = w.id
-                    LEFT JOIN dlsite_works lw ON lw.work_id = w.id
-                    LEFT JOIN work_likes wl ON wl.work_id = w.id
-                    ORDER BY w.id ASC
-                    "#,
-                )
-                .fetch_all(conn)
-                .await?;
-                Ok(rows)
+    async fn list_unlinked_purchases(&mut self) -> anyhow::Result<Vec<Work>> {
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let sql =
+                        format!("SELECT w.id, w.title FROM works w WHERE {UNLINKED_PURCHASE}");
+                    let rows = sqlx::query(&sql)
+                        .try_map(|row: sqlx::sqlite::SqliteRow| {
+                            Ok(Work {
+                                id: StrId::new(row.try_get(0)?),
+                                title: row.try_get(1)?,
+                            })
+                        })
+                        .fetch_all(conn)
+                        .await?;
+                    Ok(rows)
+                })
             })
-        }).await?;
+            .await
+    }
 
-        let mut map: BTreeMap<String, WorkDetails> = BTreeMap::new();
-        for r in rows.into_iter() {
-            let details: WorkDetails = r.into();
-            let key = details.work.id.value.clone();
-            match map.get_mut(&key) {
-                Some(entry) => {
-                    if entry.dmm.is_none() {
-                        entry.dmm = details.dmm;
-                    }
-                    if entry.dlsite.is_none() {
-                        entry.dlsite = details.dlsite;
-                    }
-                    if entry.latest_download_path.is_none() {
-                        entry.latest_download_path = details.latest_download_path;
-                    }
-                }
-                None => {
-                    map.insert(key, details);
-                }
-            }
+    async fn link_unmapped_purchases(
+        &mut self,
+        matches: Vec<(Work, i32)>,
+    ) -> anyhow::Result<usize> {
+        if matches.is_empty() {
+            return Ok(0);
+        }
+        let data: Vec<_> = matches
+            .into_iter()
+            .map(|(work, id)| (work.id.value, work.title, id))
+            .collect();
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let sql = format!(
+                        "INSERT INTO work_erogamescape_map (work_id, erogamescape_id)
+                 SELECT w.id, json_extract(j.value, '$[2]') FROM json_each(?) j
+                 JOIN works w ON w.id = json_extract(j.value, '$[0]')
+                 WHERE w.title = json_extract(j.value, '$[1]') AND {UNLINKED_PURCHASE}
+                 ON CONFLICT(work_id) DO NOTHING"
+                    );
+                    let result = sqlx::query(&sql)
+                        .bind(serde_json::to_string(&data)?)
+                        .execute(conn)
+                        .await?;
+                    Ok(result.rows_affected() as usize)
+                })
+            })
+            .await
+    }
+
+    async fn list_entries(&mut self) -> anyhow::Result<Vec<domain::works::WorkListEntry>> {
+        use domain::works::{DmmPackKey, WorkListEntry, WorkThumbnailSize};
+
+        // 多数の列を1セルずつ SQLx で複製せず、1作品分の表示項目だけをまとめて転送する。
+        // json_array とフィールドの順序を揃える。日時の旧形式は従来の SQLx のデコーダーで扱う。
+        #[derive(serde::Deserialize)]
+        struct Fields {
+            id: String,
+            title: String,
+            hidden: i64,
+            dmm: Option<String>,
+            dlsite: Option<String>,
+            pack_id: Option<String>,
+            pack_category: Option<String>,
+            pack_subcategory: Option<String>,
+            erogamescape_id: Option<i32>,
+            gamename_ruby: Option<String>,
+            brandname: Option<String>,
+            brandname_ruby: Option<String>,
+            sellday: Option<String>,
+            is_nukige: Option<i64>,
+            width: Option<i32>,
+            height: Option<i32>,
+            has_path: i64,
         }
 
-        Ok(map.into_values().collect())
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let sql = format!(
+                        r#"
+                SELECT json_array(
+                    w.id, w.title, w.is_hidden, dw.store_id, lw.store_id,
+                    wpp.parent_pack_store_id, wpp.parent_pack_category, wpp.parent_pack_subcategory,
+                    wem.erogamescape_id, ei.gamename_ruby, ei.brandname, ei.brandname_ruby,
+                    ei.sellday, ei.is_nukige, wt.thumbnail_width, wt.thumbnail_height,
+                    COALESCE(wdp.download_path <> '', 0)
+                ) AS fields, COALESCE(ce.created_at, w.created_at) AS registered_at,
+                    wl.like_at, wi.install_at, wp.last_play_at
+                {WORK_DETAILS_FROM}
+                ORDER BY w.id
+            "#
+                    );
+                    let rows = sqlx::query(&sql)
+                        .try_map(|row: sqlx::sqlite::SqliteRow| {
+                            let local = |dt: chrono::NaiveDateTime| {
+                                dt.and_utc().with_timezone(&chrono::Local)
+                            };
+                            let fields: Fields = serde_json::from_str(row.try_get("fields")?)
+                                .map_err(|err| sqlx::Error::Decode(Box::new(err)))?;
+                            let parent_pack = match (
+                                fields.pack_id,
+                                fields.pack_category,
+                                fields.pack_subcategory,
+                            ) {
+                                (Some(store_id), Some(category), Some(subcategory)) => {
+                                    Some(DmmPackKey {
+                                        store_id,
+                                        category,
+                                        subcategory,
+                                    })
+                                }
+                                _ => None,
+                            };
+                            Ok(WorkListEntry {
+                                work: Work {
+                                    id: StrId::new(fields.id),
+                                    title: fields.title,
+                                },
+                                is_hidden: fields.hidden != 0,
+                                dmm_store_id: fields.dmm,
+                                dlsite_store_id: fields.dlsite,
+                                parent_pack,
+                                erogamescape_id: fields.erogamescape_id,
+                                gamename_ruby: fields.gamename_ruby,
+                                brandname: fields.brandname,
+                                brandname_ruby: fields.brandname_ruby,
+                                sellday: fields.sellday,
+                                is_nukige: fields.is_nukige.map(|flag| flag != 0),
+                                has_path: fields.has_path != 0,
+                                like_at: row.try_get::<Option<_>, _>("like_at")?.map(local),
+                                install_at: row.try_get::<Option<_>, _>("install_at")?.map(local),
+                                last_play_at: row
+                                    .try_get::<Option<_>, _>("last_play_at")?
+                                    .map(local),
+                                registered_at: local(row.try_get("registered_at")?),
+                                thumbnail_size: fields
+                                    .width
+                                    .zip(fields.height)
+                                    .map(|(w, h)| WorkThumbnailSize::new(w, h)),
+                            })
+                        })
+                        .fetch_all(conn)
+                        .await?;
+                    Ok(rows)
+                })
+            })
+            .await
+    }
+
+    async fn list_all_details(&mut self) -> anyhow::Result<Vec<WorkDetails>> {
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let sql = format!("{WORK_DETAILS_SELECT} {WORK_DETAILS_FROM} ORDER BY w.id");
+                    let rows = sqlx::query(&sql)
+                        .try_map(|row: sqlx::sqlite::SqliteRow| {
+                            WorkDetailsRow::from_row(&row).map(WorkDetails::from)
+                        })
+                        .fetch_all(conn)
+                        .await?;
+                    Ok(rows)
+                })
+            })
+            .await
     }
 
     async fn find_details_by_work_id(
         &mut self,
         work_id: StrId<Work>,
     ) -> anyhow::Result<Option<WorkDetails>> {
-        let idv = work_id.value.clone();
-        let rows = self.executor.with_conn(|conn| {
-            Box::pin(async move {
-                let rows: Vec<WorkDetailsRow> = query_as(
-                    r#"
-                    SELECT 
-                        w.id   as work_id,
-                        w.title as work_title,
-                        w.is_hidden,
-                        COALESCE(ce.created_at, w.created_at) as registered_at,
-                        dw.id   as dmm_id,
-                        dw.store_id as dmm_store_id,
-                        dw.category as dmm_category,
-                        dw.subcategory as dmm_subcategory,
-                        wpp.parent_pack_store_id as parent_dmm_store_id,
-                        wpp.parent_pack_category as parent_dmm_category,
-                        wpp.parent_pack_subcategory as parent_dmm_subcategory,
-                        wem.id as egs_id,
-                        wem.erogamescape_id as egs_erogamescape_id,
-                        wem.created_at as egs_created_at,
-                        wem.updated_at as egs_updated_at,
-                        ei.gamename_ruby as egs_info_gamename_ruby,
-                        ei.brandname as egs_info_brandname,
-                        ei.brandname_ruby as egs_info_brandname_ruby,
-                        ei.sellday as egs_info_sellday,
-                        ei.is_nukige as egs_info_is_nukige,
-                        ei.created_at as egs_info_created_at,
-                        ei.updated_at as egs_info_updated_at,
-                        wt.thumbnail_width as cet_width,
-                        wt.thumbnail_height as cet_height,
-                        wi.install_at as install_install_at,
-                        wi.original_path as install_original_path,
-                        wp.last_play_at as play_last_play_at,
-                        lw.id   as dlsite_id,
-                        lw.store_id as dlsite_store_id,
-                        lw.category as dlsite_category,
-                        (SELECT id FROM work_download_paths wdp WHERE wdp.work_id = w.id ORDER BY id DESC LIMIT 1) as latest_path_id,
-                        (SELECT download_path FROM work_download_paths wdp WHERE wdp.work_id = w.id ORDER BY id DESC LIMIT 1) as latest_path_download_path,
-                        wl.id as like_id,
-                        wl.like_at as like_like_at,
-                        wl.created_at as like_created_at,
-                        wl.updated_at as like_updated_at
-                    FROM works w
-                    LEFT JOIN collection_elements ce ON ce.id = w.id
-                    LEFT JOIN dmm_works dw ON dw.work_id = w.id
-                    LEFT JOIN work_erogamescape_map wem ON wem.work_id = w.id
-                    LEFT JOIN erogamescape_information ei ON ei.id = wem.erogamescape_id
-                    LEFT JOIN work_thumbnails AS wt ON wt.work_id = w.id
-                    LEFT JOIN work_parent_packs wpp ON wpp.work_id = w.id
-                    LEFT JOIN dlsite_works lw ON lw.work_id = w.id
-                    LEFT JOIN work_installs AS wi ON wi.work_id = w.id
-                    LEFT JOIN work_plays AS wp ON wp.work_id = w.id
-                    LEFT JOIN work_likes wl ON wl.work_id = w.id
-                    WHERE w.id = ?
-                    ORDER BY w.id ASC
-                    "#,
-                )
-                .bind(idv)
-                .fetch_all(conn)
-                .await?;
-                Ok(rows)
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let sql = format!("{WORK_DETAILS_SELECT} {WORK_DETAILS_FROM} WHERE w.id = ?");
+                    let row: Option<WorkDetailsRow> = query_as(&sql)
+                        .bind(work_id.value)
+                        .fetch_optional(conn)
+                        .await?;
+                    Ok(row.map(WorkDetails::from))
+                })
             })
-        }).await?;
-
-        let mut map: BTreeMap<String, WorkDetails> = BTreeMap::new();
-        for r in rows.into_iter() {
-            let details: WorkDetails = r.into();
-            let key = details.work.id.value.clone();
-            match map.get_mut(&key) {
-                Some(entry) => {
-                    if entry.dmm.is_none() {
-                        entry.dmm = details.dmm;
-                    }
-                    if entry.dlsite.is_none() {
-                        entry.dlsite = details.dlsite;
-                    }
-                    if entry.erogamescape_information.is_none() {
-                        entry.erogamescape_information = details.erogamescape_information;
-                    }
-                    if entry.latest_download_path.is_none() {
-                        entry.latest_download_path = details.latest_download_path;
-                    }
-                }
-                None => {
-                    map.insert(key, details);
-                }
-            }
-        }
-
-        Ok(map.into_values().next())
+            .await
     }
-    // 廃止: CE ID での検索は非対応
 
     async fn find_work_ids_by_erogamescape_ids(
         &mut self,
         erogamescape_ids: &[i32],
     ) -> anyhow::Result<Vec<(i32, StrId<Work>)>> {
-        use sqlx::QueryBuilder;
         if erogamescape_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let ids = erogamescape_ids.to_vec();
-        let rows: Vec<(i64, String)> = self
-            .executor
+        let ids = serde_json::to_string(erogamescape_ids)?;
+        self.executor
             .with_conn(|conn| {
                 Box::pin(async move {
-                    let mut qb = QueryBuilder::new(
-                        r#"SELECT wem.erogamescape_id, wem.work_id FROM work_erogamescape_map wem WHERE wem.erogamescape_id IN ("#,
-                    );
-                    {
-                        let mut separated = qb.separated(", ");
-                        for id in ids.iter() {
-                            separated.push_bind(*id);
-                        }
-                    }
-                    qb.push(")");
-                    let rows: Vec<(i64, String)> = qb.build_query_as().fetch_all(conn).await?;
-                    Ok(rows)
+                    let rows = query_as::<_, (i32, String)>(
+                        "SELECT erogamescape_id, work_id FROM work_erogamescape_map
+                 WHERE erogamescape_id IN (SELECT value FROM json_each(?))",
+                    )
+                    .bind(ids)
+                    .fetch_all(conn)
+                    .await?;
+                    Ok(rows
+                        .into_iter()
+                        .map(|(egs, wid)| (egs, StrId::new(wid)))
+                        .collect())
                 })
             })
-            .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(egs, wid)| (egs as i32, StrId::new(wid)))
-            .collect())
+            .await
     }
 
     async fn upsert_erogamescape_map(
@@ -399,7 +460,7 @@ impl WorkRepository for RepositoryImpl<Work> {
         work_id: StrId<Work>,
         erogamescape_id: i32,
     ) -> anyhow::Result<()> {
-        let wid = work_id.value.clone();
+        let wid = work_id.value;
         let egs_id = erogamescape_id as i64;
         self.executor
             .with_conn(|conn| {
