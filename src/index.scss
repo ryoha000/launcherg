@@ -1,3 +1,12 @@
+// Web フォントと別名にして、インストール済みなら日本語の各サブセットを要求しない。
+@font-face {
+  font-family: LocalNotoSansJP;
+  src: local('Noto Sans JP');
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
 html,
 body {
   height: 100%;

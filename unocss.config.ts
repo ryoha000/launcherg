@@ -20,15 +20,11 @@ export default defineConfig({
     presetWebFonts({
       fonts: {
         sans: [
+          // ローカル版がない場合だけ、3種類の太さを含む可変フォントを使う。
+          { name: 'LocalNotoSansJP', provider: 'none' },
           {
             name: 'Noto Sans JP',
-            weights: ['400', '500', '700'],
-          },
-        ],
-        logo: [
-          {
-            name: 'Space Mono',
-            weights: ['400'],
+            weights: ['400..700'],
           },
         ],
       },
@@ -36,6 +32,9 @@ export default defineConfig({
   ],
   transformers: [transformerVariantGroup()],
   theme: {
+    fontFamily: {
+      logo: '"Space Mono", monospace',
+    },
     colors: {
       accent: {
         accent: '#487AF9',

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.1",
+    "@fontsource/space-mono": "6.0.0",
     "@mateothegreat/svelte5-router": "^2.16.7",
     "@tanstack/svelte-query": "^5.85.5",
     "@tauri-apps/api": "2.6.0",
