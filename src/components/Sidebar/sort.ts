@@ -33,186 +33,139 @@ export const SORT_ORDER_BY = {
 
 const NULL_DATE = '不明'
 
-const sortByInstall = createSortByNullableDate('installAt')
-const sortByLastPlay = createSortByNullableDate('lastPlayAt')
-const sortByRegistered = createSortByNullableDate('registeredAt')
+const compareJapanese = new Intl.Collator('ja').compare
 
-export function sort(filteredElements: SidebarWorkItem[], order: SortOrder): SidebarWorkItemsWithLabel[] {
-  const isGamename = order.includes(SORT_ORDER_TYPES.GAMENAME)
-  const isSellyear = order.includes(SORT_ORDER_TYPES.SELLYEAR)
-  const isBrandname = order.includes(SORT_ORDER_TYPES.BRANDNAME)
-  const isInstall = order.includes(SORT_ORDER_TYPES.INSTALL)
-  const isLastPlay = order.includes(SORT_ORDER_TYPES.LAST_PLAY)
-  const isRegistered = order.includes(SORT_ORDER_TYPES.REGISTERED)
-  const isAsc = order.includes(SORT_ORDER_BY.ASC)
-  const multiplyer = isAsc ? 1 : -1
-
-  if (isGamename) {
-    return sortByGamename(filteredElements, multiplyer)
-  }
-  if (isSellyear) {
-    return sortBySellyear(filteredElements, multiplyer)
-  }
-  if (isBrandname) {
-    return sortByBrandname(filteredElements, multiplyer)
-  }
-  if (isInstall) {
-    return sortByInstall(filteredElements, multiplyer)
-  }
-  if (isLastPlay) {
-    return sortByLastPlay(filteredElements, multiplyer)
-  }
-  if (isRegistered) {
-    return sortByRegistered(filteredElements, multiplyer)
-  }
-  return [{ label: 'すべて', elements: filteredElements }]
+function compareNames(a: string, b: string, aRuby?: string, bRuby?: string) {
+  const aAscii = a.charCodeAt(0) < 128
+  const bAscii = b.charCodeAt(0) < 128
+  if (aAscii !== bAscii)
+    return aAscii ? -1 : 1
+  return aAscii ? a.localeCompare(b) : compareJapanese(aRuby ?? a, bRuby ?? b)
 }
 
-function sortByGamename(elements: SidebarWorkItem[], multiplyer: number) {
-  return [
-    {
-      label: 'すべて',
-      elements: [...elements].sort((a, b) =>
-        createCompareNameAndRuby(multiplyer, {
-          name: 'title',
-          ruby: 'gamenameRuby',
-        })(a, b),
-      ),
-    },
-  ]
-}
+type DateKey = 'sellday' | 'installAt' | 'lastPlayAt' | 'registeredAt'
 
-type NameRubyKey
-  = | { name: 'title', ruby: 'gamenameRuby' }
-    | { name: 'brandname', ruby: 'brandnameRuby' }
-
-function createCompareNameAndRuby(multiplyer: number, prop: NameRubyKey) {
-  return (a: SidebarWorkItem, b: SidebarWorkItem) => {
-    const aName = a[prop.name] ?? ''
-    const bName = b[prop.name] ?? ''
-    const aCode = aName.charCodeAt(0)
-    const bCode = bName.charCodeAt(0)
-
-    if (aCode < 128 && bCode < 128) {
-      // ASCII characters
-      return aName.localeCompare(bName) * multiplyer
-    }
-    else if (aCode < 128) {
-      // a is ASCII, b is non-ASCII
-      return -1 * multiplyer
-    }
-    else if (bCode < 128) {
-      // a is non-ASCII, b is ASCII
-      return 1 * multiplyer
-    }
-    else {
-      // both non-ASCII
-      const aRuby = a[prop.ruby] ?? aName
-      const bRuby = b[prop.ruby] ?? bName
-      return aRuby.localeCompare(bRuby, 'ja') * multiplyer
-    }
-  }
-}
-
-function sortBySellyear(elements: SidebarWorkItem[], multiplyer: number) {
-  return elements
-    .reduce((acc, cur) => {
-      const year = cur.sellday ? cur.sellday.split('-')[0] : NULL_DATE
-      const index = acc.findIndex(v => v.label === year)
-      if (index !== -1) {
-        acc[index].elements.push(cur)
+function groupByDateOrBrand(items: SidebarWorkItem[], key: DateKey | 'brandname', direction: number) {
+  const groups = new Map<string, SidebarWorkItemsWithLabel>()
+  const times = new Map<SidebarWorkItem, number>()
+  for (const item of items) {
+    const value = key === 'brandname' ? item.sellday : item[key]
+    const date = value ? new Date(value) : null
+    times.set(item, date?.getTime() ?? 0)
+    let label = NULL_DATE
+    switch (key) {
+      case 'brandname':
+        label = item.brandname ?? NULL_DATE
+        break
+      case 'sellday':
+        label = value ? value.split('-', 1)[0] : NULL_DATE
+        break
+      case 'installAt':
+      case 'lastPlayAt':
+      case 'registeredAt':
+        label = date ? String(date.getFullYear()) : NULL_DATE
+        break
+      default: {
+        const _exhaustive: never = key
+        return _exhaustive
       }
-      else {
-        acc.push({ label: year, elements: [cur] })
-      }
-      return acc
-    }, [] as SidebarWorkItemsWithLabel[])
-    .sort((a, b) =>
-      a.label === NULL_DATE
-        ? 1
-        : b.label === NULL_DATE
-          ? -1
-          : createCompareDay(multiplyer)(a.label, b.label),
-    )
-    .map(v => ({
-      ...v,
-      elements: v.elements.sort((a, b) =>
-        createCompareNullableDay(multiplyer)(a.sellday ?? null, b.sellday ?? null),
-      ),
-    }))
+    }
+
+    const group = groups.get(label)
+    if (group)
+      group.elements.push(item)
+    else
+      groups.set(label, { label, elements: [item] })
+  }
+
+  const result = Array.from(groups.values())
+  result.sort((a, b) => {
+    if (a.label === NULL_DATE || b.label === NULL_DATE)
+      return Number(a.label === NULL_DATE) - Number(b.label === NULL_DATE)
+    const diff = key === 'brandname'
+      ? compareNames(a.label, b.label, a.elements[0].brandnameRuby, b.elements[0].brandnameRuby)
+      : Date.parse(a.label) - Date.parse(b.label)
+    return diff * direction
+  })
+  // ブランド内はブランドの並び順にかかわらず発売日昇順。
+  const dateDirection = key === 'brandname' ? 1 : direction
+  for (const group of result)
+    group.elements.sort((a, b) => (times.get(a)! - times.get(b)!) * dateDirection)
+  return result
 }
 
-function sortByBrandname(elements: SidebarWorkItem[], multiplyer: number) {
-  return elements
-    .reduce((acc, cur) => {
-      const brandname = cur.brandname ?? NULL_DATE
-      const index = acc.findIndex(v => v.label === brandname)
-      if (index !== -1) {
-        acc[index].elements.push(cur)
+// Query の構造共有を利用する。お気に入りや画像だけの変更では、従来の順序を維持して
+// 差し替えのあるグループだけをコピーする。追加・削除やソートキーの変更時は並べ直す。
+function replaceItems(groups: SidebarWorkItemsWithLabel[], previous: SidebarWorkItem[], items: SidebarWorkItem[]) {
+  if (items.length !== previous.length)
+    return
+  const changes = new Map<SidebarWorkItem, SidebarWorkItem>()
+  for (let i = 0; i < items.length; i++) {
+    const a = previous[i]
+    const b = items[i]
+    if (a === b)
+      continue
+    if (a.id !== b.id || a.title !== b.title || a.gamenameRuby !== b.gamenameRuby
+      || a.brandname !== b.brandname || a.brandnameRuby !== b.brandnameRuby
+      || a.sellday !== b.sellday || a.installAt !== b.installAt
+      || a.lastPlayAt !== b.lastPlayAt || a.registeredAt !== b.registeredAt) {
+      return
+    }
+    changes.set(a, b)
+  }
+  if (!changes.size)
+    return groups
+  return groups.map((group) => {
+    let copy: SidebarWorkItem[] | undefined
+    for (let i = 0; i < group.elements.length; i++) {
+      const next = changes.get(group.elements[i])
+      if (next) {
+        copy ??= group.elements.slice()
+        copy[i] = next
       }
-      else {
-        acc.push({ label: brandname, elements: [cur] })
-      }
-      return acc
-    }, [] as SidebarWorkItemsWithLabel[])
-    .sort((a, b) =>
-      a.label === NULL_DATE
-        ? 1
-        : b.label === NULL_DATE
-          ? -1
-          : createCompareNameAndRuby(multiplyer, { name: 'brandname', ruby: 'brandnameRuby' })(a.elements[0], b.elements[0]),
-    )
-    .map(v => ({
-      ...v,
-      elements: v.elements.sort((a, b) =>
-        createCompareNullableDay(1)(a.sellday ?? null, b.sellday ?? null),
-      ),
-    }))
+    }
+    return copy ? { label: group.label, elements: copy } : group
+  })
 }
 
-function createCompareDay(multiplyer: number) {
-  return (a: string, b: string) => {
-    const dateA = new Date(a)
-    const dateB = new Date(b)
-    return (dateA.getTime() - dateB.getTime()) * multiplyer
+export function createWorkSorter() {
+  let previous: { order: SortOrder, items: SidebarWorkItem[], groups: SidebarWorkItemsWithLabel[] } | undefined
+  return (items: SidebarWorkItem[], order: SortOrder) => {
+    const updated = previous?.order === order && replaceItems(previous.groups, previous.items, items)
+    const groups = updated || sort(items, order)
+    previous = { order, items, groups }
+    return groups
   }
 }
 
-function createCompareNullableDay(multiplyer: number) {
-  return (a: string | null, b: string | null) => {
-    return (
-      ((a ? new Date(a).getTime() : 0) - (b ? new Date(b).getTime() : 0))
-      * multiplyer
-    )
+export function sort(items: SidebarWorkItem[], order: SortOrder): SidebarWorkItemsWithLabel[] {
+  const direction = order.endsWith('-asc') ? 1 : -1
+  switch (order) {
+    case 'gamename-asc':
+    case 'gamename-desc': {
+      const elements = [...items].sort((a, b) =>
+        compareNames(a.title, b.title, a.gamenameRuby, b.gamenameRuby) * direction)
+      return [{ label: 'すべて', elements }]
+    }
+    case 'sellyear-asc':
+    case 'sellyear-desc':
+      return groupByDateOrBrand(items, 'sellday', direction)
+    case 'brandname-asc':
+    case 'brandname-desc':
+      return groupByDateOrBrand(items, 'brandname', direction)
+    case 'install-asc':
+    case 'install-desc':
+      return groupByDateOrBrand(items, 'installAt', direction)
+    case 'last_play-asc':
+    case 'last_play-desc':
+      return groupByDateOrBrand(items, 'lastPlayAt', direction)
+    case 'registered-asc':
+    case 'registered-desc':
+      return groupByDateOrBrand(items, 'registeredAt', direction)
+    default: {
+      const _exhaustive: never = order
+      // 古いバージョンで保存された並び順の場合は元の順序を使う。
+      return [{ label: 'すべて', elements: items }]
+    }
   }
-}
-
-function createSortByNullableDate(key: 'installAt' | 'lastPlayAt' | 'registeredAt') {
-  return (elements: SidebarWorkItem[], multiplyer: number) =>
-    elements
-      .reduce((acc, cur) => {
-        const value = cur[key]
-        const year = value ? `${new Date(value).getFullYear()}` : NULL_DATE
-        const index = acc.findIndex(v => v.label === year)
-        if (index !== -1) {
-          acc[index].elements.push(cur)
-        }
-        else {
-          acc.push({ label: year, elements: [cur] })
-        }
-        return acc
-      }, [] as SidebarWorkItemsWithLabel[])
-      .sort((a, b) =>
-        a.label === NULL_DATE
-          ? 1
-          : b.label === NULL_DATE
-            ? -1
-            : createCompareDay(multiplyer)(a.label, b.label),
-      )
-      .map(v => ({
-        ...v,
-        elements: v.elements.sort((a, b) =>
-          createCompareNullableDay(multiplyer)(a[key] ?? null, b[key] ?? null),
-        ),
-      }))
 }
