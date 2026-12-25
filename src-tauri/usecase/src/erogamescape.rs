@@ -38,12 +38,16 @@ where
 
     pub async fn upsert_information_batch(
         &self,
-        infos: &[NewErogamescapeInformation],
+        infos: Vec<NewErogamescapeInformation>,
     ) -> anyhow::Result<()> {
-        for info in infos.iter() {
-            self.upsert_information(info).await?;
+        if infos.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.manager
+            .run_in_transaction(move |repos| {
+                Box::pin(async move { repos.erogamescape().upsert_information_batch(infos).await })
+            })
+            .await
     }
 
     pub async fn find_missing_information_ids(&self) -> anyhow::Result<Vec<i32>> {

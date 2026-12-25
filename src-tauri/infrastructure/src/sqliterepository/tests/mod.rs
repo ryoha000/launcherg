@@ -15,6 +15,7 @@ mod embedded {
 
 mod all_game_cache_test;
 mod app_settings_test;
+mod erogamescape_test;
 mod explored_cache_test;
 mod native_host_log_test;
 mod redundant_dmm_pack_migration_test;

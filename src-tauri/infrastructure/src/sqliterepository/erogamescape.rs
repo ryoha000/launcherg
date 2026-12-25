@@ -8,36 +8,42 @@ impl ErogamescapeRepository for RepositoryImpl<domain::erogamescape::Erogamescap
         &mut self,
         info: &NewErogamescapeInformation,
     ) -> anyhow::Result<()> {
-        let req = info.clone();
-        self.executor
-            .with_conn(|conn| {
-                Box::pin(async move {
-                    let is_nukige = if req.is_nukige { 1 } else { 0 };
-                    sqlx::query(
-                        r#"INSERT INTO erogamescape_information (id, gamename_ruby, sellday, is_nukige, brandname, brandname_ruby)
-                           VALUES (?, ?, ?, ?, ?, ?)
-                           ON CONFLICT(id) DO UPDATE SET
-                             gamename_ruby = excluded.gamename_ruby,
-                             sellday = excluded.sellday,
-                             is_nukige = excluded.is_nukige,
-                             brandname = excluded.brandname,
-                             brandname_ruby = excluded.brandname_ruby,
-                             updated_at = CURRENT_TIMESTAMP
-                        "#,
-                    )
-                    .bind(req.erogamescape_id)
-                    .bind(req.gamename_ruby)
-                    .bind(req.sellday)
-                    .bind(is_nukige)
-                    .bind(req.brandname)
-                    .bind(req.brandname_ruby)
-                    .execute(conn)
-                    .await?;
-                    Ok::<(), anyhow::Error>(())
-                })
-            })
-            .await?;
-        Ok(())
+        self.upsert_information_batch(vec![info.clone()]).await
+    }
+
+    async fn upsert_information_batch(
+        &mut self,
+        infos: Vec<NewErogamescapeInformation>,
+    ) -> anyhow::Result<()> {
+        if infos.is_empty() {
+            return Ok(());
+        }
+        self.executor.with_conn(|conn| Box::pin(async move {
+            // 変数の上限を超えず、同じ入力内で ID が重複しても従来通り後の行を採用する。
+            let mut rows = infos.into_iter();
+            while rows.len() > 0 {
+                let mut query = sqlx::QueryBuilder::new(
+                    "INSERT INTO erogamescape_information (id, gamename_ruby, sellday, is_nukige, brandname, brandname_ruby) "
+                );
+                query.push_values(rows.by_ref().take(500), |mut row, info| {
+                    row.push_bind(info.erogamescape_id)
+                        .push_bind(info.gamename_ruby)
+                        .push_bind(info.sellday)
+                        .push_bind(info.is_nukige)
+                        .push_bind(info.brandname)
+                        .push_bind(info.brandname_ruby);
+                });
+                query.push(" ON CONFLICT(id) DO UPDATE SET
+                    gamename_ruby = excluded.gamename_ruby,
+                    sellday = excluded.sellday,
+                    is_nukige = excluded.is_nukige,
+                    brandname = excluded.brandname,
+                    brandname_ruby = excluded.brandname_ruby,
+                    updated_at = CURRENT_TIMESTAMP");
+                query.build().execute(&mut **conn).await?;
+            }
+            Ok(())
+        })).await
     }
 
     async fn find_missing_information_ids(&mut self) -> anyhow::Result<Vec<i32>> {

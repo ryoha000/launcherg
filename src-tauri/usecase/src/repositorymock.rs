@@ -317,6 +317,16 @@ impl domain::repository::erogamescape::ErogamescapeRepository for TestRepositori
             .upsert_information(info)
             .await
     }
+    async fn upsert_information_batch(
+        &mut self,
+        infos: Vec<domain::erogamescape::NewErogamescapeInformation>,
+    ) -> anyhow::Result<()> {
+        self.erogamescape
+            .lock()
+            .await
+            .upsert_information_batch(infos)
+            .await
+    }
     async fn find_missing_information_ids(&mut self) -> anyhow::Result<Vec<i32>> {
         self.erogamescape
             .lock()

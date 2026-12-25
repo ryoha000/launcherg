@@ -39,7 +39,7 @@ pub async fn upsert_erogamescape_information(
 
     modules
         .erogamescape_use_case()
-        .upsert_information_batch(&inputs)
+        .upsert_information_batch(inputs)
         .await?;
     Ok(())
 }
