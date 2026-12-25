@@ -65,45 +65,41 @@ function createCaches() {
   return { dmmCache, dlsiteCache }
 }
 
-function createBulkCacheOps<TItem>(cache: KvCache<CacheEntry>, items: TItem[], deriveKey: (item: TItem) => string) {
-  const results: Array<EgsInfo | null> = Array.from({ length: items.length }, () => null)
-  const needsFetch: boolean[] = Array.from({ length: items.length }, () => true)
+async function resolveBulk(
+  cache: KvCache<CacheEntry>,
+  keys: string[],
+  keyFromRow: (row: string[]) => string,
+  keyColumns: number,
+  buildQuery: (tuples: string) => string,
+): Promise<Array<EgsInfo | null>> {
+  const unique = Array.from(new Set(keys))
+  const entries = await cache.getMany(unique)
+  const now = Date.now()
+  const missing = unique.filter((key) => {
+    const cached = entries.get(key)
+    return !cached || (!cached.value && now - cached.fetchedAt >= ONE_WEEK_MS)
+  })
 
-  // キャッシュヒットを results に反映し、未解決アイテムを返す
-  const primeFromCache = async (): Promise<TItem[]> => {
-    const now = Date.now()
-    await Promise.all(items.map(async (item, index) => {
-      const cached = await cache.get(deriveKey(item))
-      if (!cached)
-        return
-      if (cached.value) {
-        results[index] = cached.value
-        needsFetch[index] = false
-        return
-      }
-      // ネガティブキャッシュ: 1週間未満なら再フェッチしない
-      if (now - cached.fetchedAt < ONE_WEEK_MS) {
-        results[index] = null
-        needsFetch[index] = false
-      }
-    }))
-    return items.filter((_, index) => needsFetch[index])
+  for (let start = 0; start < missing.length; start += BULK_CHUNK_SIZE) {
+    const chunk = missing.slice(start, start + BULK_CHUNK_SIZE)
+    const query = buildQuery(buildTuples(chunk.map(splitKeyStr)))
+    const rows = await runEgsQueryAll(query, BASE_COL_NUMS + keyColumns)
+    const fetchedAt = Date.now()
+    const updates = new Map<string, CacheEntry>()
+    for (const key of chunk)
+      updates.set(key, { fetchedAt, value: null })
+    for (const row of rows) {
+      const entry = updates.get(keyFromRow(row))
+      if (entry && !entry.value)
+        entry.value = toEgsInfo(row)
+    }
+    await cache.setMany(updates)
+    for (const [key, entry] of updates)
+      entries.set(key, entry)
   }
 
-  // フェッチ済みデータをキャッシュへ保存し、results にも反映
-  const storeFetchedAndApply = async (data: { keyStr: string, value: CacheEntry }[]) => {
-    await Promise.all(data.map(async (entry) => {
-      await cache.set(entry.keyStr, entry.value)
-    }))
-    await Promise.all(items.map(async (item, index) => {
-      const matched = data.find(entry => entry.keyStr === deriveKey(item))
-      if (matched)
-        results[index] = matched.value.value
-    }))
-    return items.filter((_, index) => results[index] === null)
-  }
-
-  return { results, primeFromCache, storeFetchedAndApply }
+  // 応答順と重複の有無にかかわらず、元の購入一覧に対応する順番で返す。
+  return keys.map(key => entries.get(key)?.value ?? null)
 }
 
 export function createEgsResolver() {
@@ -160,18 +156,8 @@ limit 1;`
     return resolved
   }
 
-  async function resolveForDmmBulk(items: Array<{ storeId: string, category: string, subcategory: string }>): Promise<Array<EgsInfo | null>> {
-    const ops = createBulkCacheOps(dmmCache, items, dmmKeyToString)
-    const missingItems = await ops.primeFromCache()
-    if (missingItems.length === 0)
-      return ops.results
-
-    const uniqueKeyStrs = Array.from(new Set(missingItems.map(dmmKeyToString)))
-    const uniqueKeys = uniqueKeyStrs.map(k => splitKeyStr(k))
-    for (let start = 0; start < uniqueKeys.length; start += BULK_CHUNK_SIZE) {
-      const chunk = uniqueKeys.slice(start, start + BULK_CHUNK_SIZE)
-      const tuples = buildTuples(chunk)
-      const query = `
+  function resolveForDmmBulk(items: DmmKey[]) {
+    return resolveBulk(dmmCache, items.map(dmmKeyToString), dmmKeyFromRow, 3, tuples => `
 select distinct on (gamelist.dmm, gamelist.dmm_genre, gamelist.dmm_genre_2)
 ${BASE_SELECT_COLUMNS},
   gamelist.dmm,
@@ -180,33 +166,11 @@ ${BASE_SELECT_COLUMNS},
 from gamelist
 inner join brandlist on brandlist.id = gamelist.brandname
 where (gamelist.dmm, gamelist.dmm_genre, gamelist.dmm_genre_2) in (${tuples})
-order by gamelist.dmm, gamelist.dmm_genre, gamelist.dmm_genre_2, gamelist.id asc;`
-      const rows = await runEgsQueryAll(query, BASE_COL_NUMS + 3)
-      const now = Date.now()
-      const positives = rows.map(row => ({ keyStr: dmmKeyFromRow(row), value: { fetchedAt: now, value: toEgsInfo(row) } }))
-      const hit = new Set(positives.map(d => d.keyStr))
-      const chunkKeyStrs = chunk.map(arr => dmmKeyToString({ storeId: arr[0], category: arr[1], subcategory: arr[2] }))
-      const negatives = chunkKeyStrs
-        .filter(keyStr => !hit.has(keyStr))
-        .map(keyStr => ({ keyStr, value: { fetchedAt: now, value: null as EgsInfo | null } }))
-      const data = [...positives, ...negatives]
-      await ops.storeFetchedAndApply(data)
-    }
-    return ops.results
+order by gamelist.dmm, gamelist.dmm_genre, gamelist.dmm_genre_2, gamelist.id asc;`)
   }
 
-  async function resolveForDlsiteBulk(items: Array<{ storeId: string, category: string }>): Promise<Array<EgsInfo | null>> {
-    const ops = createBulkCacheOps(dlsiteCache, items, dlsiteKeyToString)
-    const missingItems = await ops.primeFromCache()
-    if (missingItems.length === 0)
-      return ops.results
-
-    const uniqueKeyStrs = Array.from(new Set(missingItems.map(dlsiteKeyToString)))
-    const uniqueKeys = uniqueKeyStrs.map(k => splitKeyStr(k))
-    for (let start = 0; start < uniqueKeys.length; start += BULK_CHUNK_SIZE) {
-      const chunk = uniqueKeys.slice(start, start + BULK_CHUNK_SIZE)
-      const tuples = buildTuples(chunk)
-      const query = `
+  function resolveForDlsiteBulk(items: DlsiteKey[]) {
+    return resolveBulk(dlsiteCache, items.map(dlsiteKeyToString), dlsiteKeyFromRow, 2, tuples => `
 select distinct on (gamelist.dlsite_id, gamelist.dlsite_domain)
 ${BASE_SELECT_COLUMNS},
   gamelist.dlsite_id,
@@ -214,19 +178,7 @@ ${BASE_SELECT_COLUMNS},
 from gamelist
 inner join brandlist on brandlist.id = gamelist.brandname
 where (gamelist.dlsite_id, gamelist.dlsite_domain) in (${tuples})
-order by gamelist.dlsite_id, gamelist.dlsite_domain, gamelist.id asc;`
-      const rows = await runEgsQueryAll(query, BASE_COL_NUMS + 2)
-      const now = Date.now()
-      const positives = rows.map(row => ({ keyStr: dlsiteKeyFromRow(row), value: { fetchedAt: now, value: toEgsInfo(row) } }))
-      const hit = new Set(positives.map(d => d.keyStr))
-      const chunkKeyStrs = chunk.map(arr => dlsiteKeyToString({ storeId: arr[0], category: arr[1] }))
-      const negatives = chunkKeyStrs
-        .filter(keyStr => !hit.has(keyStr))
-        .map(keyStr => ({ keyStr, value: { fetchedAt: now, value: null as EgsInfo | null } }))
-      const data = [...positives, ...negatives]
-      await ops.storeFetchedAndApply(data)
-    }
-    return ops.results
+order by gamelist.dlsite_id, gamelist.dlsite_domain, gamelist.id asc;`)
   }
 
   return { resolveForDmm, resolveForDlsite, resolveForDmmBulk, resolveForDlsiteBulk }

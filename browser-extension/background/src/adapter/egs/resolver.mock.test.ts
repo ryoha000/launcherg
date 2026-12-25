@@ -260,4 +260,37 @@ describe('eGS リゾルバ（モック）', () => {
     expect(results2[1]).toBeNull()
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('購入一覧1000件を入力順で返し、重複とキャッシュをまとめて処理する', async () => {
+    const items = Array.from({ length: 1000 }, (_, i) => ({ storeId: `RJ-${i}`, category: 'maniax' }))
+    items.push(items[0], items[750])
+    let page = 0
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const start = page++ * 200
+      const rows = items.slice(start, start + 200).map((item, index) => [
+        String(1 + start + index),
+        '作品',
+        'さくひん',
+        '2026-01-01',
+        'f',
+        'ブランド',
+        'ぶらんど',
+        item.storeId,
+        item.category,
+      ])
+      return { text: async () => htmlTable(rows.reverse()) } as Response
+    })
+    const resolver = createEgsResolver()
+    vi.mocked(chrome.storage.local.get).mockClear()
+    vi.mocked(chrome.storage.local.set).mockClear()
+
+    const cold = await resolver.resolveForDlsiteBulk(items)
+    const warm = await resolver.resolveForDlsiteBulk(items)
+
+    expect(request).toHaveBeenCalledTimes(5)
+    expect(cold.map(row => row?.erogamescapeId)).toEqual(items.map(item => Number(item.storeId.slice(3)) + 1))
+    expect(warm).toEqual(cold)
+    expect(chrome.storage.local.get).toHaveBeenCalledTimes(2)
+    expect(chrome.storage.local.set).toHaveBeenCalledTimes(5)
+  })
 })
