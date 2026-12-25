@@ -9,7 +9,7 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::{self as tokio_io, AsyncReadExt, AsyncWriteExt};
 
-use domain::native_host_log::{HostLogLevel, HostLogType};
+use domain::native_host_log::{HostLogLevel, HostLogType, NewNativeHostLog};
 use domain::repository::{
     manager::RepositoryManager, native_host_log::NativeHostLogRepository, RepositoriesExt,
 };
@@ -137,54 +137,11 @@ async fn main() {
         .init();
 
     let fixed_root = DirsSavePathResolver::default().root_dir();
-    // ensure sidecar (extract-icon.exe) is present next to host executable
-    let _ = ensure_extract_icon_sidecar();
-    let db_path = DirsSavePathResolver::default().db_file_path();
-    let repo_db = RepoDb::from_path(&db_path).await;
-    let repo_manager = Arc::new(SqliteRepositoryManager::new(repo_db.pool_arc()));
-    let windows = Arc::new(Windows::new());
-    let app_settings_use_case = AppSettingsUseCase::new(repo_manager.clone());
-    let initial_storage_settings = app_settings_use_case
-        .get_storage_settings()
-        .await
-        .unwrap_or_default();
-    let storage_path_settings = Arc::new(StoragePathSettingsStore::new(
-        initial_storage_settings.clone().into(),
-    ));
-    let resolver: Arc<dyn SavePathResolver> = Arc::new(DbSavePathResolver::new(
-        fixed_root,
-        storage_path_settings.clone(),
-    ));
-    let work_registration_service: Arc<
-        WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-    > = Arc::new(WorkRegistrationServiceImpl::new(
-        repo_manager.clone(),
-        resolver.clone(),
-        windows.clone(),
-    ));
-    let sync_usecase =
-        NativeHostSyncUseCase::new(repo_manager.clone(), work_registration_service.clone());
-    let fs = Arc::new(LocalFileSystem::default());
-    let work_linker = Arc::new(WorkLinkerImpl::new(
-        repo_manager.clone(),
-        resolver.clone(),
-        windows.clone(),
-    ));
-    let ctx = AppCtx {
-        manager: repo_manager,
-        app_settings_use_case,
-        sync_usecase,
-        resolver,
-        storage_path_settings,
-        fs,
-        work_linker,
-        app_signal_router: Arc::new(InterprocessAppSignalRouter::new()),
-    };
-
+    let mut context = None;
     log::info!("Native Messaging Host started");
 
     loop {
-        match handle_message(&ctx).await {
+        match handle_message(&mut context, &fixed_root).await {
             Ok(true) => continue,
             Ok(false) => break,
             Err(e) => {
@@ -197,11 +154,52 @@ async fn main() {
     log::info!("Native Messaging Host stopped");
 }
 
-async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
-    if let Err(err) = reload_storage_settings(ctx).await {
-        log::warn!("failed to reload storage settings: {err}");
+async fn create_context(fixed_root: String) -> AppCtx {
+    // ensure sidecar (extract-icon.exe) is present next to host executable
+    let _ = ensure_extract_icon_sidecar();
+    let db_path = DirsSavePathResolver::default().db_file_path();
+    let repo_db = RepoDb::from_path(&db_path).await;
+    let repo_manager = Arc::new(SqliteRepositoryManager::new(repo_db.pool_arc()));
+    let windows = Arc::new(Windows::new());
+    let app_settings_use_case = AppSettingsUseCase::new(repo_manager.clone());
+    let initial_storage_settings = app_settings_use_case
+        .get_storage_settings()
+        .await
+        .unwrap_or_default();
+    let storage_path_settings = Arc::new(StoragePathSettingsStore::new(
+        initial_storage_settings.into(),
+    ));
+    let resolver: Arc<dyn SavePathResolver> = Arc::new(DbSavePathResolver::new(
+        fixed_root,
+        storage_path_settings.clone(),
+    ));
+    let work_registration_service: Arc<
+        WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
+    > = Arc::new(WorkRegistrationServiceImpl::new(
+        repo_manager.clone(),
+        resolver.clone(),
+        windows.clone(),
+    ));
+    let sync_usecase = NativeHostSyncUseCase::new(repo_manager.clone(), work_registration_service);
+    let fs = Arc::new(LocalFileSystem::default());
+    let work_linker = Arc::new(WorkLinkerImpl::new(
+        repo_manager.clone(),
+        resolver.clone(),
+        windows.clone(),
+    ));
+    AppCtx {
+        manager: repo_manager,
+        app_settings_use_case,
+        sync_usecase,
+        resolver,
+        storage_path_settings,
+        fs,
+        work_linker,
+        app_signal_router: Arc::new(InterprocessAppSignalRouter::new()),
     }
+}
 
+async fn handle_message(context: &mut Option<AppCtx>, fixed_root: &str) -> HostResult<bool> {
     let message_bytes = match read_framed().await {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok(false),
@@ -229,42 +227,42 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
     };
 
     // The control channel uses its own lightweight state and never emits sync notifications.
-    if let NativeMessageCase::ExchangeActivity(request) = &message.message {
+    if let NativeMessageCase::ExchangeActivity(request) = message.message {
         use usecase::integration_activity::{InstallJob, StoreSync};
         let jobs = request
             .jobs
-            .iter()
+            .into_iter()
             .map(|j| InstallJob {
-                id: j.id.clone(),
+                id: j.id,
                 client_id: request.client_id.clone(),
-                store: j.store.clone(),
-                store_id: j.store_id.clone(),
-                phase: j.phase.clone(),
+                store: j.store,
+                store_id: j.store_id,
+                phase: j.phase,
                 completed: j.completed,
                 expected: j.expected,
                 received_bytes: j.received_bytes,
                 total_bytes: j.total_bytes,
-                error: j.error.clone(),
+                error: j.error,
                 updated_at: 0,
             })
             .collect();
         let syncs = request
             .syncs
-            .iter()
+            .into_iter()
             .map(|s| StoreSync {
-                store: s.store.clone(),
-                at: s.at.clone(),
+                store: s.store,
+                at: s.at,
                 count: s.count,
-                error: s.error.clone(),
+                error: s.error,
             })
             .collect();
         let response = match usecase::integration_activity::exchange(
-            std::path::Path::new(&ctx.resolver.root_dir()),
-            request.client_id.clone(),
-            request.version.clone(),
+            std::path::Path::new(fixed_root),
+            request.client_id,
+            request.version,
             jobs,
             syncs,
-            request.acknowledgements.clone(),
+            request.acknowledgements,
         ) {
             Ok(retries) => ok(
                 &message.request_id,
@@ -288,24 +286,24 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
     }
 
     // Diagnostics must not notify the app or run normal sync side effects.
-    if let NativeMessageCase::RecordDiagnostics(request) = &message.message {
+    if let NativeMessageCase::RecordDiagnostics(request) = message.message {
         let events = request
             .events
-            .iter()
+            .into_iter()
             .map(
                 |event| usecase::integration_diagnostics::IntegrationDiagnosticEvent {
-                    timestamp: event.timestamp.clone(),
-                    store: event.store.clone(),
-                    stage: event.stage.clone(),
-                    trigger: event.trigger.clone(),
-                    page_kind: event.page_kind.clone(),
+                    timestamp: event.timestamp,
+                    store: event.store,
+                    stage: event.stage,
+                    trigger: event.trigger,
+                    page_kind: event.page_kind,
                     count: event.count,
-                    detail: event.detail.clone(),
+                    detail: event.detail,
                 },
             )
             .collect::<Vec<_>>();
         let response = match usecase::integration_diagnostics::record_diagnostics(
-            std::path::Path::new(&ctx.resolver.root_dir()),
+            std::path::Path::new(fixed_root),
             &events,
         ) {
             Ok(()) => ok(
@@ -321,6 +319,18 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
         send_response_json(&response).await?;
         return Ok(true);
     }
+
+    // 定期的な接続確認と診断イベントだけのポートでは、SQLite も抽出プログラムも使わない。
+    // 通常メッセージは受信時点の設定を使う。接続が長時間待機しても保存先が古くならない。
+    let ctx = match context {
+        Some(ctx) => {
+            if let Err(err) = reload_storage_settings(ctx).await {
+                log::warn!("failed to reload storage settings: {err}");
+            }
+            ctx
+        }
+        None => context.insert(create_context(fixed_root.to_owned()).await),
+    };
 
     if let Err(err) = notify_app_signal(&ctx, &message.message).await {
         log_app_signal_dispatch_failure(&ctx, "notify_app_signal", err).await;
@@ -347,7 +357,7 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
         })
         .await;
 
-    let response = match &message.message {
+    let response = match message.message {
         NativeMessageCase::SyncDmmGames(req) => {
             handle_sync_dmm_games(ctx, req, &message.request_id).await
         }
@@ -355,7 +365,7 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
             handle_sync_dlsite_games(ctx, req, &message.request_id).await
         }
         NativeMessageCase::DownloadsCompleted(req) => {
-            handle_downloads_completed(ctx, req, &message.request_id).await
+            handle_downloads_completed(ctx, &req, &message.request_id).await
         }
         NativeMessageCase::GetStatus(_) => NativeResponseTs {
             success: false,
@@ -378,45 +388,25 @@ async fn handle_message(ctx: &AppCtx) -> HostResult<bool> {
 
     send_response_json(&response).await?;
 
+    // 本文は受信ログに一度だけ残し、応答と完了を同時に記録する。
+    let logs = vec![
+        NewNativeHostLog {
+            level: HostLogLevel::Info,
+            r#type: HostLogType::Response,
+            message: format!("id: {}, response: {:?}", message.request_id, response),
+            created_at: Utc::now(),
+        },
+        NewNativeHostLog {
+            level: HostLogLevel::Info,
+            r#type: HostLogType::EndProcessImageQueue,
+            message: format!("end process image queue. id: {}", message.request_id),
+            created_at: Utc::now(),
+        },
+    ];
     let _ = ctx
         .manager
-        .run(|repos| {
-            let log_message = format!("id: {}, response: {:?}", &message.request_id, &response);
-            Box::pin(async move {
-                repos
-                    .host_log()
-                    .insert_log(
-                        HostLogLevel::Info,
-                        HostLogType::Response,
-                        log_message.as_str(),
-                    )
-                    .await?;
-                Ok::<(), anyhow::Error>(())
-            })
-        })
+        .run(move |repos| Box::pin(async move { repos.host_log().insert_logs(logs).await }))
         .await;
-
-    let _ = ctx
-        .manager
-        .run(|repos| {
-            let log_message = format!(
-                "end process image queue. id: {}, message: {:?}",
-                &message.request_id, &message.message
-            );
-            Box::pin(async move {
-                repos
-                    .host_log()
-                    .insert_log(
-                        HostLogLevel::Info,
-                        HostLogType::EndProcessImageQueue,
-                        log_message.as_str(),
-                    )
-                    .await?;
-                Ok::<(), anyhow::Error>(())
-            })
-        })
-        .await;
-
     Ok(true)
 }
 
@@ -606,7 +596,7 @@ async fn finalize_sync_and_notify(ctx: &AppCtx) -> anyhow::Result<()> {
 
 async fn handle_sync_dmm_games(
     ctx: &AppCtx,
-    request: &DmmSyncGamesRequestTs,
+    request: DmmSyncGamesRequestTs,
     request_id: &str,
 ) -> NativeResponseTs {
     let (input_ids, params) = to_dmm_params(request);
@@ -629,7 +619,7 @@ async fn handle_sync_dmm_games(
                 new_count: summary.new_count,
                 error_count: 0,
                 errors: vec![],
-                synced_games: input_ids.clone(),
+                synced_games: input_ids,
             };
             if let Err(err) = finalize_sync_and_notify(ctx).await {
                 let err_msg = anyhow_chain_to_string(&err);
@@ -682,7 +672,7 @@ async fn handle_sync_dmm_games(
 
 async fn handle_sync_dlsite_games(
     ctx: &AppCtx,
-    request: &DlsiteSyncGamesRequestTs,
+    request: DlsiteSyncGamesRequestTs,
     request_id: &str,
 ) -> NativeResponseTs {
     let (input_ids, params) = to_dlsite_params(request);
@@ -705,7 +695,7 @@ async fn handle_sync_dlsite_games(
                 new_count: summary.new_count,
                 error_count: 0,
                 errors: vec![],
-                synced_games: input_ids.clone(),
+                synced_games: input_ids,
             };
             if let Err(err) = finalize_sync_and_notify(ctx).await {
                 let err_msg = anyhow_chain_to_string(&err);
@@ -772,11 +762,11 @@ fn parse_message(message_bytes: &[u8]) -> HostResult<NativeMessageTs> {
 async fn send_response_json(response: &NativeResponseTs) -> HostResult<()> {
     let mut stdout = tokio_io::stdout();
 
-    let json_response = serde_json::to_string(&response)?;
-    let json_bytes = json_response.as_bytes();
-    let length = json_bytes.len() as u32;
-    stdout.write_all(&length.to_le_bytes()).await?;
-    stdout.write_all(json_bytes).await?;
+    let mut frame = vec![0; 4];
+    serde_json::to_writer(&mut frame, response)?;
+    let length = (frame.len() - 4) as u32;
+    frame[..4].copy_from_slice(&length.to_le_bytes());
+    stdout.write_all(&frame).await?;
     stdout.flush().await?;
     Ok(())
 }
@@ -833,53 +823,53 @@ fn fail_with_body(
     }
 }
 
-fn map_egs_ts(src: &models::sync::EgsInfoTs) -> EgsInfo {
+fn map_egs_ts(src: models::sync::EgsInfoTs) -> EgsInfo {
     EgsInfo {
         erogamescape_id: src.erogamescape_id,
-        gamename: src.gamename.clone(),
-        gamename_ruby: src.gamename_ruby.clone(),
-        brandname: src.brandname.clone(),
-        brandname_ruby: src.brandname_ruby.clone(),
-        sellday: src.sellday.clone(),
+        gamename: src.gamename,
+        gamename_ruby: src.gamename_ruby,
+        brandname: src.brandname,
+        brandname_ruby: src.brandname_ruby,
+        sellday: src.sellday,
         is_nukige: src.is_nukige,
     }
 }
 
-fn to_dmm_params(request: &DmmSyncGamesRequestTs) -> (Vec<String>, Vec<DmmSyncGameParam>) {
+fn to_dmm_params(request: DmmSyncGamesRequestTs) -> (Vec<String>, Vec<DmmSyncGameParam>) {
     let input_ids: Vec<String> = request.games.iter().map(|g| g.id.clone()).collect();
     let params: Vec<DmmSyncGameParam> = request
         .games
-        .iter()
+        .into_iter()
         .map(|g| DmmSyncGameParam {
-            store_id: g.id.clone(),
-            category: g.category.clone(),
-            subcategory: g.subcategory.clone(),
-            gamename: g.title.clone(),
-            image_url: g.image_url.clone(),
-            egs: g.egs_info.as_ref().map(map_egs_ts),
-            parent_pack: g.parent_pack.as_ref().map(|parent| {
-                usecase::native_host_sync::DmmPackKey {
-                    store_id: parent.store_id.clone(),
-                    category: parent.category.clone(),
-                    subcategory: parent.subcategory.clone(),
-                }
-            }),
+            store_id: g.id,
+            category: g.category,
+            subcategory: g.subcategory,
+            gamename: g.title,
+            image_url: g.image_url,
+            egs: g.egs_info.map(map_egs_ts),
+            parent_pack: g
+                .parent_pack
+                .map(|parent| usecase::native_host_sync::DmmPackKey {
+                    store_id: parent.store_id,
+                    category: parent.category,
+                    subcategory: parent.subcategory,
+                }),
         })
         .collect();
     (input_ids, params)
 }
 
-fn to_dlsite_params(request: &DlsiteSyncGamesRequestTs) -> (Vec<String>, Vec<DlsiteSyncGameParam>) {
+fn to_dlsite_params(request: DlsiteSyncGamesRequestTs) -> (Vec<String>, Vec<DlsiteSyncGameParam>) {
     let input_ids: Vec<String> = request.games.iter().map(|g| g.id.clone()).collect();
     let params: Vec<DlsiteSyncGameParam> = request
         .games
-        .iter()
+        .into_iter()
         .map(|g| DlsiteSyncGameParam {
-            store_id: g.id.clone(),
-            category: g.category.clone(),
-            gamename: g.title.clone(),
-            image_url: g.image_url.clone(),
-            egs: g.egs_info.as_ref().map(map_egs_ts),
+            store_id: g.id,
+            category: g.category,
+            gamename: g.title,
+            image_url: g.image_url,
+            egs: g.egs_info.map(map_egs_ts),
         })
         .collect();
     (input_ids, params)
@@ -945,10 +935,44 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
+    #[ignore = "task bench:native-messaging-host で明示的に実行する"]
     async fn 統合_dmm_1000件_20秒以内_半数egs_10件parent() {
-        let db = setup_db().await;
+        for catalog_size in [0, 40000] {
+            bench_sync_dmm(catalog_size).await;
+        }
+    }
+
+    async fn bench_sync_dmm(catalog_size: i32) {
+        use domain::all_game_cache::NewAllGameCacheOne;
+        use domain::repository::all_game_cache::AllGameCacheRepository;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let db = RepoDb::from_path(
+            &scratch
+                .path()
+                .join("sync.db3")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        )
+        .await;
         let repo_manager = StdArc::new(SqliteRepositoryManager::new(db.pool_arc()));
+        repo_manager
+            .run_in_transaction(move |repos| {
+                Box::pin(async move {
+                    let rows = (0..catalog_size)
+                        .map(|i| {
+                            NewAllGameCacheOne::new(
+                                100000 + i,
+                                format!("Game {i:04}"),
+                                String::new(),
+                            )
+                        })
+                        .collect();
+                    repos.all_game_cache().update(rows).await
+                })
+            })
+            .await
+            .unwrap();
         let resolver = Arc::new(DirsSavePathResolver::default());
         let windows = Arc::new(Windows::new());
         let work_registration_service: Arc<
@@ -989,40 +1013,8 @@ mod tests {
             .await
             .unwrap();
 
-        // 1000件のDMM Workを事前投入
-        let categories = ["game", "doujin"]; // 適当
-        let subcategories = ["pc", "rpg", "adv", "act"]; // 適当
-        repo_manager
-            .run(|repos| {
-                Box::pin(async move {
-                    let mut dmm = repos.dmm_work();
-                    for i in 0..1000 {
-                        let store_id = format!("SID{:04}", i);
-                        let category = categories[(i as usize) % categories.len()].to_string();
-                        let subcategory =
-                            subcategories[(i as usize) % subcategories.len()].to_string();
-                        // work を先に用意
-                        let mut work_repo = repos.work();
-                        let work_id = work_repo
-                            .upsert(&NewWork {
-                                title: format!("Game {:04}", i),
-                            })
-                            .await?
-                            .value;
-                        let _ = dmm
-                            .upsert(&NewDmmWork {
-                                store_id,
-                                category,
-                                subcategory,
-                                work_id: domain::StrId::new(work_id),
-                            })
-                            .await?;
-                    }
-                    Ok::<(), anyhow::Error>(())
-                })
-            })
-            .await
-            .unwrap();
+        let categories = ["game", "doujin"];
+        let subcategories = ["pc", "rpg", "adv", "act"];
 
         // 入力生成: 半分はEGSあり、うち10件は parent_pack を設定
         let mut params: Vec<DmmSyncGameParam> = Vec::with_capacity(1000);
@@ -1063,21 +1055,35 @@ mod tests {
             });
         }
 
-        // 実行と時間計測
-        use std::time::Instant;
-        let start = Instant::now();
-        println!("start sync");
-        let synced = usecase.sync_dmm_games(params).await.unwrap();
-        let elapsed = start.elapsed();
-        println!("synced: {:?}", synced);
-        println!("elapsed: {:?}", elapsed);
-        assert_eq!(synced.success_count, 1000, "同期件数が一致すること");
-        assert_eq!(synced.new_count, 1000, "新規追加件数が一致すること");
-        assert!(
-            elapsed.as_secs_f64() < 20.0,
-            "1000件同期が20秒未満で終わること。実測: {:?}",
-            elapsed
-        );
+        // 同じ購入一覧を繰り返し受け取っても、新規追加は初回だけ。
+        for run in 0..=5 {
+            let input = params.clone();
+            let start = std::time::Instant::now();
+            let synced = usecase.sync_dmm_games(input).await.unwrap();
+            let elapsed = start.elapsed();
+            println!(
+                "sync_dmm_1000 catalog={catalog_size} run={run} elapsed={elapsed:?} new={}",
+                synced.new_count
+            );
+            assert_eq!(synced.success_count, 1000);
+            assert_eq!(synced.new_count, if run == 0 { 1000 } else { 0 });
+            assert!(
+                elapsed.as_secs_f64() < 20.0,
+                "1000件同期が20秒未満で終わること。実測: {elapsed:?}"
+            );
+        }
+
+        let linked = repo_manager
+            .run(|repos| {
+                Box::pin(async move {
+                    let ids: Vec<i32> = (100000..101000).collect();
+                    repos.work().find_work_ids_by_erogamescape_ids(&ids).await
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(linked.len(), if catalog_size == 0 { 500 } else { 1000 });
+        db.pool_arc().close().await;
     }
 
     #[tokio::test]
@@ -1422,7 +1428,7 @@ mod tests {
             }],
             extension_id: "ext".into(),
         };
-        let (ids, params) = to_dmm_params(&req);
+        let (ids, params) = to_dmm_params(req);
         assert_eq!(ids, vec!["SID1".to_string()]);
         assert_eq!(params[0].store_id, "SID1");
         assert_eq!(params[0].category, "game");
@@ -1451,7 +1457,7 @@ mod tests {
             }],
             extension_id: "ext".into(),
         };
-        let (ids, params) = to_dlsite_params(&req);
+        let (ids, params) = to_dlsite_params(req);
         assert_eq!(ids, vec!["RJ1".to_string()]);
         assert_eq!(params[0].store_id, "RJ1");
         assert_eq!(params[0].category, "doujin");
@@ -1502,7 +1508,7 @@ mod tests {
             games: vec![],
             extension_id: "ext".into(),
         };
-        let resp = handle_sync_dmm_games(&ctx, &req, "r1").await;
+        let resp = handle_sync_dmm_games(&ctx, req, "r1").await;
         assert!(resp.success);
         if let Some(NativeResponseCase::SyncGamesResult(r)) = resp.response {
             assert_eq!(r.success_count, 0);
@@ -1556,7 +1562,7 @@ mod tests {
             games: vec![],
             extension_id: "ext".into(),
         };
-        let resp = handle_sync_dlsite_games(&ctx, &req, "r1").await;
+        let resp = handle_sync_dlsite_games(&ctx, req, "r1").await;
         assert!(resp.success);
         if let Some(NativeResponseCase::SyncGamesResult(r)) = resp.response {
             assert_eq!(r.success_count, 0);
@@ -1619,7 +1625,7 @@ mod tests {
             extension_id: "ext".into(),
         };
 
-        let resp = handle_sync_dmm_games(&ctx, &req, "r1").await;
+        let resp = handle_sync_dmm_games(&ctx, req, "r1").await;
         assert!(resp.success);
         if let Some(NativeResponseCase::SyncGamesResult(r)) = resp.response {
             assert_eq!(r.success_count, 1);

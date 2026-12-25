@@ -8,9 +8,9 @@ mod tests {
     use chrono::Utc;
     #[cfg(not(windows))]
     use domain::pubsub::PubSubEvent;
-    use domain::service::app_signal_router::{
-        AppSignal, AppSignalEvent, AppSignalRouter, AppSignalSource,
-    };
+    #[cfg(not(windows))]
+    use domain::service::app_signal_router::AppSignalRouter;
+    use domain::service::app_signal_router::{AppSignal, AppSignalEvent, AppSignalSource};
     use interprocess::local_socket::{
         tokio::Stream,
         traits::tokio::{Listener as _, Stream as _},

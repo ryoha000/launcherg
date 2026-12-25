@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use usecase::integration_activity::ActivityState;
 
 #[derive(serde::Serialize)]
@@ -37,20 +38,22 @@ pub struct StoreSyncVm {
 
 impl From<ActivityState> for IntegrationActivityVm {
     fn from(value: ActivityState) -> Self {
-        let connected = |id: &str| {
-            value
-                .clients
-                .iter()
-                .any(|c| c.id == id && chrono::Utc::now().timestamp_millis() - c.last_seen < 15_000)
-        };
+        let cutoff = chrono::Utc::now().timestamp_millis() - 15_000;
+        let connected: HashSet<_> = value
+            .clients
+            .iter()
+            .filter(|c| c.last_seen > cutoff)
+            .map(|c| &c.id)
+            .collect();
+        let retries: HashSet<_> = value.retries.iter().map(|r| &r.job_id).collect();
         Self {
-            connected: value.clients.iter().any(|c| connected(&c.id)),
+            connected: !connected.is_empty(),
             jobs: value
                 .jobs
                 .into_iter()
                 .map(|j| InstallJobVm {
-                    connected: connected(&j.client_id),
-                    retry_requested: value.retries.iter().any(|r| r.job_id == j.id),
+                    connected: connected.contains(&j.client_id),
+                    retry_requested: retries.contains(&j.id),
                     id: j.id,
                     store: j.store,
                     store_id: j.store_id,

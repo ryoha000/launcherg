@@ -2,8 +2,9 @@ use anyhow::{ensure, Context};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Seek, Write},
     path::Path,
 };
 
@@ -22,7 +23,7 @@ pub struct BrowserClient {
     pub version: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InstallJob {
     pub id: String,
     pub client_id: String,
@@ -37,7 +38,7 @@ pub struct InstallJob {
     pub updated_at: i64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoreSync {
     pub store: String,
     pub at: String,
@@ -53,46 +54,114 @@ pub struct RetryRequest {
     pub store_id: String,
 }
 
-fn access<T>(
+fn load(path: &Path) -> anyhow::Result<ActivityState> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).context("ブラウザ連携の状態を読み込めませんでした")
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ActivityState::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+// 通信間隔は3秒、アプリの接続判定は15秒。旧版も読む activity.json を
+// 最長9秒ごとに更新し、その間の接続時刻だけを既存の排他ファイルに記録する。
+const SNAPSHOT_INTERVAL_MS: i64 = 9_000;
+
+#[derive(Deserialize, Serialize)]
+struct Heartbeat {
+    client: String,
+    snapshot: i64,
+    seen: i64,
+}
+
+enum Change {
+    Snapshot,
+    Heartbeat,
+}
+
+fn apply_heartbeat(state: &mut ActivityState, lock: &fs::File) -> anyhow::Result<()> {
+    let [client] = &mut state.clients[..] else {
+        return Ok(());
+    };
+    // 小さな補助記録が空・書き込み途中・古い世代なら、確定済みの JSON を採用する。
+    let mut buffer = [0; 1024];
+    let len = (&*lock).read(&mut buffer)?;
+    if len != 0 {
+        if let Ok(pulse) = serde_json::from_slice::<Heartbeat>(&buffer[..len]) {
+            if pulse.client == client.id
+                && pulse.snapshot == client.last_seen
+                && (0..SNAPSHOT_INTERVAL_MS).contains(&pulse.seen.saturating_sub(pulse.snapshot))
+            {
+                client.last_seen = pulse.seen;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn update<T>(
     root: &Path,
-    write: bool,
-    action: impl FnOnce(&mut ActivityState) -> anyhow::Result<T>,
+    action: impl FnOnce(&mut ActivityState) -> anyhow::Result<(T, Change)>,
 ) -> anyhow::Result<T> {
     let dir = root.join("integration");
     fs::create_dir_all(&dir)?;
-    let lock = OpenOptions::new()
+    let mut lock = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(dir.join("activity.lock"))?;
     lock.lock_exclusive()?;
     let path = dir.join("activity.json");
-    let mut state = match fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).context("ブラウザ連携の状態を読み込めませんでした")?
+    let mut state = load(&path)?;
+    let snapshot = state.clients.first().map(|client| client.last_seen);
+    apply_heartbeat(&mut state, &lock)?;
+    let (result, change) = action(&mut state)?;
+    if let (Change::Heartbeat, [client], Some(snapshot)) = (change, &state.clients[..], snapshot) {
+        if (0..SNAPSHOT_INTERVAL_MS).contains(&client.last_seen.saturating_sub(snapshot)) {
+            let bytes = serde_json::to_vec(&Heartbeat {
+                client: client.id.clone(),
+                snapshot,
+                seen: client.last_seen,
+            })?;
+            lock.rewind()?;
+            lock.write_all(&bytes)?;
+            lock.set_len(bytes.len() as u64)?;
+            return Ok(result);
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ActivityState::default(),
-        Err(e) => return Err(e.into()),
-    };
-    let result = action(&mut state)?;
-    if write {
-        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-        serde_json::to_writer(&mut file, &state)?;
-        file.flush()?;
-        file.persist(path)?;
     }
+    // JSON のフィールドごとにファイルへ書き込まず、完成したデータをまとめて保存する。
+    let bytes = serde_json::to_vec(&state)?;
+    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    file.write_all(&bytes)?;
+    file.persist(path)?;
     Ok(result)
 }
 
 pub fn read(root: &Path) -> anyhow::Result<ActivityState> {
-    access(root, false, |s| Ok(s.clone()))
+    let dir = root.join("integration");
+    // 未設定の環境では定期チェックのたびにフォルダーやロックファイルを作らない。
+    let lock = match fs::File::open(dir.join("activity.lock")) {
+        Ok(file) => {
+            FileExt::lock_shared(&file)?;
+            Some(file)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let mut state = load(&dir.join("activity.json"))?;
+    if let Some(lock) = lock {
+        apply_heartbeat(&mut state, &lock)?;
+    }
+    Ok(state)
 }
 
 pub fn exchange(
     root: &Path,
     client_id: String,
     version: String,
-    jobs: Vec<InstallJob>,
+    mut jobs: Vec<InstallJob>,
     syncs: Vec<StoreSync>,
     acknowledgements: Vec<String>,
 ) -> anyhow::Result<Vec<RetryRequest>> {
@@ -104,10 +173,11 @@ pub fn exchange(
         jobs.len() <= 200 && syncs.len() <= 2 && acknowledgements.len() <= 200,
         "Activity report too large"
     );
+    let prefix = format!("{client_id}:");
     for job in &jobs {
         ensure!(
             job.client_id == client_id
-                && job.id.starts_with(&format!("{client_id}:"))
+                && job.id.starts_with(&prefix)
                 && job.id.len() <= 250
                 && !job.id.is_empty()
                 && job.store_id.len() <= 100,
@@ -138,8 +208,26 @@ pub fn exchange(
             "Invalid sync result"
         );
     }
-    access(root, true, |state| {
+    update(root, |state| {
         let now = chrono::Utc::now().timestamp_millis();
+        // 同じブラウザから前回と完全に同じ報告を受けた場合に限定する。
+        // サーバー側で決定する更新日時だけを比較から除く。
+        if let [client] = &mut state.clients[..] {
+            if client.id == client_id
+                && client.version == version
+                && state.retries.is_empty()
+                && acknowledgements.is_empty()
+                && state.syncs == syncs
+                && state.jobs.len() == jobs.len()
+                && state.jobs.iter().zip(&mut jobs).all(|(old, new)| {
+                    new.updated_at = old.updated_at;
+                    old == new
+                })
+            {
+                client.last_seen = now;
+                return Ok((Vec::new(), Change::Heartbeat));
+            }
+        }
         state
             .clients
             .retain(|c| c.id != client_id && c.last_seen > now - 30 * 24 * 60 * 60 * 1000);
@@ -148,40 +236,7 @@ pub fn exchange(
             last_seen: now,
             version,
         });
-        state.jobs.retain(|j| {
-            j.client_id != client_id
-                || j.phase == "ready"
-                || jobs.iter().any(|incoming| incoming.id == j.id)
-        });
-        for mut job in jobs {
-            if let Some(previous) = state.jobs.iter().find(|j| j.id == job.id) {
-                // Heartbeats must not reorder unchanged history.
-                job.updated_at = if previous.phase == job.phase
-                    && previous.completed == job.completed
-                    && previous.received_bytes == job.received_bytes
-                    && previous.error == job.error
-                {
-                    previous.updated_at
-                } else {
-                    now
-                };
-            } else {
-                job.updated_at = now;
-            }
-            state.jobs.retain(|j| j.id != job.id);
-            state.jobs.push(job);
-        }
-        state.jobs.sort_by_key(|j| std::cmp::Reverse(j.updated_at));
-        let mut finished = std::collections::HashMap::<String, usize>::new();
-        state.jobs.retain(|j| {
-            if j.phase == "ready" {
-                let count = finished.entry(j.client_id.clone()).or_default();
-                *count += 1;
-                *count <= 30
-            } else {
-                true
-            }
-        });
+        merge_jobs(&mut state.jobs, jobs, &client_id, now);
         for sync in syncs {
             if state
                 .syncs
@@ -193,21 +248,65 @@ pub fn exchange(
             state.syncs.retain(|s| s.store != sync.store);
             state.syncs.push(sync);
         }
-        state.retries.retain(|r| {
-            state.jobs.iter().any(|j| j.id == r.job_id)
-                && !(r.client_id == client_id && acknowledgements.contains(&r.id))
-        });
-        Ok(state
+        if !state.retries.is_empty() {
+            let active: HashSet<_> = state.jobs.iter().map(|j| &j.id).collect();
+            let ack: HashSet<_> = acknowledgements.into_iter().collect();
+            state.retries.retain(|r| {
+                active.contains(&r.job_id) && !(r.client_id == client_id && ack.contains(&r.id))
+            });
+        }
+        let pending = state
             .retries
             .iter()
             .filter(|r| r.client_id == client_id)
             .cloned()
-            .collect())
+            .collect();
+        Ok((pending, Change::Snapshot))
     })
 }
 
+/// 同一時刻では既存の履歴、今回の報告の順を保ち、同じ ID は最後の報告を採用する。
+fn merge_jobs(stored: &mut Vec<InstallJob>, incoming: Vec<InstallJob>, client: &str, now: i64) {
+    let boundary = stored.len();
+    let mut by_id: HashMap<_, _> = stored
+        .drain(..)
+        .enumerate()
+        .map(|(index, job)| (job.id.clone(), (index, job)))
+        .collect();
+    for (index, mut job) in incoming.into_iter().enumerate() {
+        job.updated_at = by_id
+            .get(&job.id)
+            .filter(|(_, previous)| {
+                previous.phase == job.phase
+                    && previous.completed == job.completed
+                    && previous.received_bytes == job.received_bytes
+                    && previous.error == job.error
+            })
+            .map_or(now, |(_, previous)| previous.updated_at);
+        by_id.insert(job.id.clone(), (boundary + index, job));
+    }
+    let mut jobs: Vec<_> = by_id
+        .into_values()
+        .filter(|(index, job)| {
+            *index >= boundary || job.client_id != client || job.phase == "ready"
+        })
+        .collect();
+    jobs.sort_unstable_by_key(|(index, job)| (std::cmp::Reverse(job.updated_at), *index));
+    let mut finished = HashMap::<String, usize>::new();
+    for (_, job) in jobs {
+        if job.phase == "ready" {
+            let count = finished.entry(job.client_id.clone()).or_default();
+            *count += 1;
+            if *count > 30 {
+                continue;
+            }
+        }
+        stored.push(job);
+    }
+}
+
 pub fn request_retry(root: &Path, job_id: &str) -> anyhow::Result<()> {
-    access(root, true, |state| {
+    update(root, |state| {
         let job = state
             .jobs
             .iter()
@@ -225,7 +324,7 @@ pub fn request_retry(root: &Path, job_id: &str) -> anyhow::Result<()> {
                 store_id: job.store_id.clone(),
             });
         }
-        Ok(())
+        Ok(((), Change::Snapshot))
     })
 }
 
