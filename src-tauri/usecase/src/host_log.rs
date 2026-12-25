@@ -28,11 +28,23 @@ where
         offset: i64,
         level: Option<HostLogLevel>,
         typ: Option<HostLogType>,
+        preview_chars: Option<u32>,
     ) -> anyhow::Result<Vec<NativeHostLogRow>> {
         self.manager
             .run(move |repos| {
-                Box::pin(async move { repos.host_log().list_logs(limit, offset, level, typ).await })
+                Box::pin(async move {
+                    repos
+                        .host_log()
+                        .list_logs(limit, offset, level, typ, preview_chars)
+                        .await
+                })
             })
+            .await
+    }
+
+    pub async fn find_message(&self, id: i32) -> anyhow::Result<Option<String>> {
+        self.manager
+            .run(move |repos| Box::pin(async move { repos.host_log().find_message(id).await }))
             .await
     }
 

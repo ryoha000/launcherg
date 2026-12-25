@@ -11,6 +11,8 @@ pub struct GetHostLogsRequest {
     pub offset: Option<i32>,
     pub level: Option<i32>,
     pub typ: Option<i32>,
+    #[serde(default)]
+    pub preview: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -19,6 +21,7 @@ pub struct HostLogDto {
     pub level: i32,
     pub typ: i32,
     pub message: String,
+    pub truncated: bool,
     pub created_at: String,
 }
 
@@ -26,6 +29,14 @@ pub struct HostLogDto {
 pub struct HostLogsResponse {
     pub items: Vec<HostLogDto>,
     pub total: i64,
+}
+
+#[tauri::command]
+pub async fn get_native_host_log_message(
+    modules: State<'_, Arc<Modules>>,
+    log_id: i32,
+) -> anyhow::Result<Option<String>, CommandError> {
+    Ok(modules.host_log_use_case().find_message(log_id).await?)
 }
 
 #[tauri::command]
@@ -60,7 +71,7 @@ pub async fn get_native_host_logs(
 
     let items = modules
         .host_log_use_case()
-        .list_logs(limit, offset, level, typ)
+        .list_logs(limit, offset, level, typ, request.preview.then_some(512))
         .await?;
     let total = modules.host_log_use_case().count_logs(level, typ).await?;
 
@@ -68,6 +79,7 @@ pub async fn get_native_host_logs(
         items: items
             .into_iter()
             .map(|row| HostLogDto {
+                truncated: row.truncated,
                 id: row.id.value,
                 level: row.level as i32,
                 typ: row.r#type as i32,

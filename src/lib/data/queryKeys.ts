@@ -11,6 +11,10 @@ export const queryKeys = {
     all: () => ['workLnk'] as const,
     byId: (id: string) => ['workLnk', id] as const,
   },
+  hostLogs: {
+    page: (limit: number, offset: number, level?: number, typ?: number) => ['hostLogs', 'page', limit, offset, level, typ] as const,
+    message: (id: number) => ['hostLogs', 'message', id] as const,
+  },
   imageQueue: {
     unfinished: () => ['imageQueue', 'unfinished'] as const,
     finished: () => ['imageQueue', 'finished'] as const,

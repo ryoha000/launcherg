@@ -501,6 +501,12 @@ impl domain::repository::save_image_queue::ImageSaveQueueRepository for TestRepo
 
 #[cfg(test)]
 impl domain::repository::native_host_log::NativeHostLogRepository for TestRepositories {
+    async fn insert_logs(
+        &mut self,
+        logs: Vec<domain::native_host_log::NewNativeHostLog>,
+    ) -> anyhow::Result<()> {
+        self.host_log.lock().await.insert_logs(logs).await
+    }
     async fn insert_log(
         &mut self,
         level: domain::native_host_log::HostLogLevel,
@@ -519,12 +525,16 @@ impl domain::repository::native_host_log::NativeHostLogRepository for TestReposi
         offset: i64,
         level: Option<domain::native_host_log::HostLogLevel>,
         typ: Option<domain::native_host_log::HostLogType>,
+        preview_chars: Option<u32>,
     ) -> anyhow::Result<Vec<domain::native_host_log::NativeHostLogRow>> {
         self.host_log
             .lock()
             .await
-            .list_logs(limit, offset, level, typ)
+            .list_logs(limit, offset, level, typ, preview_chars)
             .await
+    }
+    async fn find_message(&mut self, id: i32) -> anyhow::Result<Option<String>> {
+        self.host_log.lock().await.find_message(id).await
     }
     async fn count_logs(
         &mut self,

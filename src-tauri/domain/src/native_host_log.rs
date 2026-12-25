@@ -26,10 +26,19 @@ pub enum HostLogType {
 }
 
 #[derive(Debug, Clone)]
+pub struct NewNativeHostLog {
+    pub level: HostLogLevel,
+    pub r#type: HostLogType,
+    pub message: String,
+    pub created_at: DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone)]
 pub struct NativeHostLogRow {
     pub id: Id<NativeHostLogRow>,
     pub level: HostLogLevel,
     pub r#type: HostLogType,
     pub message: String,
+    pub truncated: bool,
     pub created_at: DateTime<Local>,
 }

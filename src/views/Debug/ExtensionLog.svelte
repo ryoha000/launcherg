@@ -2,7 +2,8 @@
   import type { HostLogItem } from '@/lib/command'
   import { onMount } from 'svelte'
   import Button from '@/components/UI/Button.svelte'
-  import { commandGetNativeHostLogs } from '@/lib/command'
+  import { fetchHostLogPage } from '@/lib/data/queries/hostLogs'
+  import LongLogMessage from './LongLogMessage.svelte'
 
   const LEVELS = [
     { value: -1, label: 'すべて' },
@@ -26,7 +27,7 @@
     { value: 32, label: 'EndProcessImageQueue' },
   ]
 
-  let items = $state<HostLogItem[]>([])
+  let items = $state.raw<HostLogItem[]>([])
   let total = $state(0)
   let limit = $state(50)
   let offset = $state(0)
@@ -43,15 +44,22 @@
       default: return 'text-gray-600'
     }
   }
-  const levelLabel = (lv: number) => LEVELS.find(l => l.value === lv)?.label ?? String(lv)
-  const typeLabel = (t: number) => TYPES.find(tp => tp.value === t)?.label ?? String(t)
-  const fmt = (s: string) => new Date(s).toLocaleString('ja-JP')
+  const levels = new Map(LEVELS.map(({ value, label }) => [value, label]))
+  const types = new Map(TYPES.map(({ value, label }) => [value, label]))
+  const time = new Intl.DateTimeFormat('ja-JP', {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  })
 
   const reload = async () => {
     loading = true
     try {
       offset = 0
-      const res = await commandGetNativeHostLogs({
+      const res = await fetchHostLogPage({
         limit,
         offset,
         level: levelFilter === -1 ? undefined : levelFilter,
@@ -71,7 +79,7 @@
     loading = true
     try {
       const nextOffset = offset + limit
-      const res = await commandGetNativeHostLogs({
+      const res = await fetchHostLogPage({
         limit,
         offset: nextOffset,
         level: levelFilter === -1 ? undefined : levelFilter,
@@ -117,14 +125,20 @@
     {:else}
       <div class='max-h-[70vh] overflow-y-auto divide-(y border-primary)'>
         {#each items as it}
-          <div class='p-3 transition-colors hover:bg-(bg-tertiary)'>
+          <div class='log-entry p-3 transition-colors hover:bg-(bg-tertiary)'>
             <div class='mb-1 flex items-center gap-3'>
-              <span class='text-(xs text-tertiary) font-mono'>{fmt(it.created_at)}</span>
-              <span class={`text-(xs font-medium) ${levelBadgeClass(it.level)}`}>{levelLabel(it.level)}</span>
-              <span class='rounded bg-(bg-primary) px-1 text-(xs text-secondary)'>{typeLabel(it.typ)}</span>
+              <span class='text-(xs text-tertiary) font-mono'>{time.format(new Date(it.created_at))}</span>
+              <span class={`text-(xs font-medium) ${levelBadgeClass(it.level)}`}>{levels.get(it.level) ?? it.level}</span>
+              <span class='rounded bg-(bg-primary) px-1 text-(xs text-secondary)'>{types.get(it.typ) ?? it.typ}</span>
               <span class='text-(xs text-tertiary)'>#{it.id}</span>
             </div>
-            <div class='whitespace-pre-wrap break-words text-(sm text-primary) font-mono'>{it.message}</div>
+            {#if it.truncated}
+              {#key it.id}
+                <LongLogMessage id={it.id} preview={it.message} />
+              {/key}
+            {:else}
+              <div class='whitespace-pre-wrap break-words text-(sm text-primary) font-mono'>{it.message}</div>
+            {/if}
           </div>
         {/each}
       </div>
@@ -136,3 +150,10 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .log-entry {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 5rem;
+  }
+</style>

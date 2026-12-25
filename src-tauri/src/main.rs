@@ -160,6 +160,7 @@ fn main() {
             commands::extension::check_registry_keys,
             commands::extension::remove_registry_keys,
             commands::native_host_logs::get_native_host_logs,
+            commands::native_host_logs::get_native_host_log_message,
             commands::work_details::get_work_original_image,
             commands::work_details::get_work_details_all,
             commands::work_details::get_work_details_by_work_id,

@@ -215,14 +215,26 @@ export interface HostLogItem {
   level: number
   typ: number
   message: string
+  truncated: boolean
   created_at: string
 }
 export interface HostLogsResponse {
   items: HostLogItem[]
   total: number
 }
-export async function commandGetNativeHostLogs(req: { limit?: number, offset?: number, level?: number, typ?: number }) {
-  return await invoke<HostLogsResponse>('get_native_host_logs', { request: req })
+export interface HostLogPage {
+  limit: number
+  offset: number
+  level?: number
+  typ?: number
+}
+
+export async function commandGetNativeHostLogs(page: HostLogPage) {
+  return await invoke<HostLogsResponse>('get_native_host_logs', { request: { ...page, preview: true } })
+}
+
+export async function commandGetNativeHostLogMessage(logId: number) {
+  return await invoke<string | null>('get_native_host_log_message', { logId })
 }
 
 export interface RegistryKeyInfo {
