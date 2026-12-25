@@ -4,7 +4,10 @@
 
 use derive_new::new;
 use domain::repository::{manager::RepositoryManager, RepositoriesExt};
-use domain::service::work_registration::WorkRegistrationService;
+use domain::service::work_registration::{
+    ImageApply, ImageSource, ImageStrategy, UniqueWorkKey, WorkInsert, WorkRegistrationRequest,
+    WorkRegistrationService,
+};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -88,7 +91,60 @@ pub struct EgsInfo {
     pub is_nukige: bool,
 }
 
-// DMM 向けの計画決定ロジックは dmm.rs へ移動
+fn store_request(
+    key: UniqueWorkKey,
+    title: String,
+    egs: Option<EgsInfo>,
+    image_url: String,
+    parent_pack: Option<DmmPackKey>,
+) -> WorkRegistrationRequest {
+    let mut keys = Vec::with_capacity(1 + usize::from(egs.is_some()));
+    keys.push(key);
+    let egs_info = egs.map(|info| {
+        keys.push(UniqueWorkKey::ErogamescapeId(info.erogamescape_id));
+        domain::erogamescape::NewErogamescapeInformation::new(
+            info.erogamescape_id,
+            if info.gamename_ruby.is_empty() {
+                title.clone()
+            } else {
+                info.gamename_ruby
+            },
+            info.brandname,
+            info.brandname_ruby,
+            info.sellday,
+            info.is_nukige,
+        )
+    });
+    let (icon, thumbnail) = if image_url.is_empty() {
+        (None, None)
+    } else {
+        let image = |url| {
+            Some(ImageApply {
+                strategy: ImageStrategy::OnlyIfNew,
+                source: ImageSource::FromUrl(url),
+            })
+        };
+        let thumbnail = normalize_thumbnail_url(&image_url);
+        (image(image_url), image(thumbnail))
+    };
+    WorkRegistrationRequest {
+        keys,
+        insert: WorkInsert {
+            title,
+            path: None,
+            egs_info,
+            icon,
+            thumbnail,
+            parent_pack_dmm_key: parent_pack.map(|parent| {
+                domain::work_parent_pack::ParentPackKey {
+                    store_id: parent.store_id,
+                    category: parent.category,
+                    subcategory: parent.subcategory,
+                }
+            }),
+        },
+    }
+}
 
 #[derive(new)]
 pub struct NativeHostSyncUseCase<M, R, RS>

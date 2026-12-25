@@ -1,25 +1,5 @@
 use super::*;
-use domain::service::work_registration::{
-    ImageApply, ImageSource, ImageStrategy, UniqueWorkKey, WorkInsert,
-};
 use std::collections::HashSet;
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct DmmKey {
-    store_id: String,
-    category: String,
-    subcategory: String,
-}
-
-impl DmmKey {
-    fn from_game(game: &DmmSyncGameParam) -> Self {
-        Self {
-            store_id: game.store_id.clone(),
-            category: game.category.clone(),
-            subcategory: game.subcategory.clone(),
-        }
-    }
-}
 
 impl<M, R, RS> NativeHostSyncUseCase<M, R, RS>
 where
@@ -39,93 +19,42 @@ where
         log::info!("sync_dmm_games start: {}", games.len());
 
         // 旧拡張が親と子を一緒に送った場合も、親を作品として登録しない。
-        let parent_keys = games
-            .iter()
-            .filter_map(|game| game.parent_pack.as_ref())
-            .map(|parent| DmmKey {
-                store_id: parent.store_id.clone(),
-                category: parent.category.clone(),
-                subcategory: parent.subcategory.clone(),
-            })
-            .collect::<HashSet<_>>();
-        let mut seen = HashSet::<DmmKey>::new();
-        let mut unique_games = Vec::with_capacity(games.len());
-        for game in games {
-            let key = DmmKey::from_game(&game);
-            if !parent_keys.contains(&key) && seen.insert(key) {
-                unique_games.push(game);
-            }
-        }
-
-        log::info!("sync_dmm_games unique count: {}", unique_games.len());
-
-        let requests = unique_games
-            .iter()
-            .map(|game| {
-                let mut keys = vec![UniqueWorkKey::Dmm {
-                    store_id: game.store_id.clone(),
-                    category: game.category.clone(),
-                    subcategory: game.subcategory.clone(),
-                }];
-
-                if let Some(egs_info) = &game.egs {
-                    keys.push(UniqueWorkKey::ErogamescapeId(egs_info.erogamescape_id));
-                }
-
-                let egs_info = game.egs.as_ref().map(|egs| {
-                    domain::erogamescape::NewErogamescapeInformation::new(
-                        egs.erogamescape_id,
-                        if egs.gamename_ruby.is_empty() {
-                            game.gamename.clone()
-                        } else {
-                            egs.gamename_ruby.clone()
-                        },
-                        egs.brandname.clone(),
-                        egs.brandname_ruby.clone(),
-                        egs.sellday.clone(),
-                        egs.is_nukige,
-                    )
-                });
-
-                let icon = if game.image_url.is_empty() {
-                    None
-                } else {
-                    Some(ImageApply {
-                        strategy: ImageStrategy::OnlyIfNew,
-                        source: ImageSource::FromUrl(game.image_url.clone()),
-                    })
-                };
-                let thumbnail = if game.image_url.is_empty() {
-                    None
-                } else {
-                    Some(ImageApply {
-                        strategy: ImageStrategy::OnlyIfNew,
-                        source: ImageSource::FromUrl(normalize_thumbnail_url(&game.image_url)),
-                    })
-                };
-
-                let parent_pack_dmm_key = game.parent_pack.as_ref().map(|parent| {
-                    domain::work_parent_pack::ParentPackKey {
-                        store_id: parent.store_id.clone(),
-                        category: parent.category.clone(),
-                        subcategory: parent.subcategory.clone(),
-                    }
-                });
-
-                domain::service::work_registration::WorkRegistrationRequest {
-                    keys,
-                    insert: WorkInsert {
-                        title: game.gamename.clone(),
-                        path: None,
-                        egs_info,
-                        icon,
-                        thumbnail,
-                        parent_pack_dmm_key,
+        // キーを借用して重複判定した後、元の文字列をそのまま登録に渡す。
+        let keep: Vec<_> = {
+            let parent_keys: HashSet<_> = games
+                .iter()
+                .filter_map(|game| game.parent_pack.as_ref())
+                .map(|p| (&p.store_id, &p.category, &p.subcategory))
+                .collect();
+            let mut seen = HashSet::with_capacity(games.len());
+            games
+                .iter()
+                .map(|game| {
+                    let key = (&game.store_id, &game.category, &game.subcategory);
+                    !parent_keys.contains(&key) && seen.insert(key)
+                })
+                .collect()
+        };
+        let requests = games
+            .into_iter()
+            .zip(keep)
+            .filter(|(_, keep)| *keep)
+            .map(|(game, _)| {
+                store_request(
+                    UniqueWorkKey::Dmm {
+                        store_id: game.store_id,
+                        category: game.category,
+                        subcategory: game.subcategory,
                     },
-                }
+                    game.gamename,
+                    game.egs,
+                    game.image_url,
+                    game.parent_pack,
+                )
             })
             .collect::<Vec<_>>();
 
+        log::info!("sync_dmm_games unique count: {}", requests.len());
         let results = if requests.is_empty() {
             Vec::new()
         } else {
