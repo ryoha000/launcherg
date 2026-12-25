@@ -30,7 +30,7 @@ fn square256_正方形に縮小して中央切り抜きされる() {
 fn resize_width400_幅400にリサイズされる() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("src.png");
-    let dst = tmp.path().join("dst.png");
+    let dst = tmp.path().join("dst.webp");
     write_small_png(&src.to_string_lossy(), 1000, 500);
     run_preprocess(
         &src.to_string_lossy(),
@@ -39,8 +39,12 @@ fn resize_width400_幅400にリサイズされる() {
     )
     .unwrap();
     assert!(Path::new(&dst).exists());
-    let (w, _h) = image::image_dimensions(&dst).unwrap();
-    assert_eq!(w, 400);
+    assert_eq!(image::image_dimensions(&dst).unwrap(), (400, 200));
+    let original = tmp.path().join("originals/dst.png");
+    assert_eq!(
+        std::fs::read(original).unwrap(),
+        std::fs::read(src).unwrap()
+    );
 }
 
 #[test]

@@ -31,6 +31,33 @@ impl ImageSaveQueueRepository for RepositoryImpl<domain::save_image_queue::Image
         Ok(Id::new(id as i32))
     }
 
+    async fn latest_thumbnail_url(&mut self, work_id: &str) -> anyhow::Result<Option<String>> {
+        // 保存先の変更後も、過去に成功したサムネイルの取得元を使えるようにする。
+        let png = format!("/{work_id}.png");
+        let webp = format!("/{work_id}.webp");
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    let url = sqlx::query_scalar(
+                        r"SELECT src FROM save_image_queue
+                      WHERE preprocess = ? AND src_type = ?
+                        AND finished_at IS NOT NULL AND last_error IS NULL
+                        AND (substr(replace(dst_path, '\', '/'), -length(?3)) = ?3
+                          OR substr(replace(dst_path, '\', '/'), -length(?4)) = ?4)
+                      ORDER BY id DESC LIMIT 1",
+                    )
+                    .bind(ImagePreprocess::ResizeForWidth400 as i32)
+                    .bind(ImageSrcType::Url as i32)
+                    .bind(png)
+                    .bind(webp)
+                    .fetch_optional(conn)
+                    .await?;
+                    Ok(url)
+                })
+            })
+            .await
+    }
+
     async fn list(
         &mut self,
         unfinished: bool,

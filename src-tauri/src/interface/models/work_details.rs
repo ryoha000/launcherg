@@ -92,10 +92,7 @@ impl WorkDetailsVm {
             resolver.icon_png_path(&w.work.id.value),
             legacy_resolver.icon_png_path(&w.work.id.value),
         );
-        let thumbnail_path = pick_existing_path(
-            resolver.thumbnail_png_path(&w.work.id.value),
-            legacy_resolver.thumbnail_png_path(&w.work.id.value),
-        );
+        let thumbnail_path = resolver.thumbnail_path(&w.work.id.value);
         WorkDetailsVm {
             is_hidden: w.is_hidden,
             id: w.work.id.value.clone(),
@@ -127,8 +124,8 @@ impl WorkDetailsVm {
                 }
             }),
             icon: icon_path.map(|p| IconVm { path: p }),
-            thumbnail: thumbnail_path.map(|p| ThumbnailVm {
-                path: p,
+            thumbnail: Some(ThumbnailVm {
+                path: thumbnail_path,
                 width: w.thumbnail_size.as_ref().map(|s| s.width),
                 height: w.thumbnail_size.as_ref().map(|s| s.height),
             }),

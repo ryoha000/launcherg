@@ -15,7 +15,7 @@ where
         title: String,
         thumbnail_url: String,
     ) -> anyhow::Result<()> {
-        let thumbnail = self.resolver.thumbnail_png_path(&work_id.value);
+        let thumbnail = self.resolver.thumbnail_webp_path(&work_id.value);
         self.manager
             .run_in_transaction(move |repos| {
                 Box::pin(async move {
@@ -218,7 +218,7 @@ where
                             ),
                             (
                                 image_req.insert.thumbnail.as_ref(),
-                                resolver.thumbnail_png_path(&work_id.value),
+                                resolver.thumbnail_webp_path(&work_id.value),
                                 ImagePreprocess::ResizeForWidth400,
                             ),
                         ] {
@@ -226,7 +226,13 @@ where
                                 if should_apply_image(
                                     apply.strategy.clone(),
                                     is_new_work,
-                                    Path::new(&dst).exists(),
+                                    match preprocess {
+                                        ImagePreprocess::ResizeForWidth400 => {
+                                            Path::new(&resolver.thumbnail_path(&work_id.value))
+                                                .is_file()
+                                        }
+                                        _ => Path::new(&dst).exists(),
+                                    },
                                 ) {
                                     if let Some((src, kind)) =
                                         resolve_image_src(&image_req, apply, &catalog)

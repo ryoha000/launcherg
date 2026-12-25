@@ -10,7 +10,8 @@ pub fn run_preprocess(
             crate::icon::process_square_icon(src_path, dst_path, 256)
         }
         ImagePreprocess::ResizeForWidth400 => {
-            crate::thumbnail::resize_image(src_path, dst_path, 400)
+            crate::thumbnail::save_cover(&std::fs::read(src_path)?, std::path::Path::new(dst_path))
+                .map(|_| ())
         }
         ImagePreprocess::None => std::fs::copy(src_path, dst_path)
             .map(|_| ())

@@ -1,53 +1,59 @@
 use std::{
     fs,
-    io::{BufWriter, Write},
+    io::Write,
     num::NonZeroU32,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Context as _;
 use fast_image_resize as fr;
-use image::{io::Reader as ImageReader, ColorType, ImageEncoder};
+use image::ImageFormat;
+use tempfile::NamedTempFile;
 
 use domain::service::save_path_resolver::SavePathResolver;
 use domain::{thumbnail::ThumbnailService, works::Work, StrId};
 
-pub fn build_thumbnail_paths(
-    resolver: &dyn SavePathResolver,
-    id: &StrId<Work>,
-    src_url: &str,
-) -> anyhow::Result<(String, String)> {
-    let resized = resolver.thumbnail_png_path(&id.value);
-    let ext = std::path::Path::new(src_url)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("bin");
-    let orig = resolver.tmp_unique_path_with_ext(ext);
-    Ok((orig, resized))
-}
-
-pub async fn download_to_file(url: &str, path: &str) -> anyhow::Result<()> {
-    let client = reqwest::Client::new();
-    let res = client
+async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
+    let res = reqwest::Client::new()
         .get(url)
+        .timeout(Duration::from_secs(20))
         .send()
         .await
         .context("download failed")?
         .error_for_status()
         .context("download returned an HTTP error")?;
-    let bytes = res.bytes().await.context("read body failed")?;
-    let mut file = std::fs::File::create(path).context("create file failed")?;
-    file.write_all(&bytes).context("write file failed")?;
+    Ok(res.bytes().await.context("read body failed")?.to_vec())
+}
+
+pub async fn download_to_file(url: &str, path: &str) -> anyhow::Result<()> {
+    fs::write(path, download(url).await?)?;
     Ok(())
 }
 
-pub fn resize_image(src: &str, dst: &str, dst_width_px: u32) -> anyhow::Result<()> {
-    let img = ImageReader::open(src)
-        .context("open image failed")?
-        .with_guessed_format()
-        .context("detect image format failed")?
-        .decode()
-        .context("decode image failed")?;
+const ORIGINAL_EXTENSIONS: [&str; 4] = ["jpg", "png", "webp", "gif"];
+
+fn original_path(thumbnail: &Path, ext: &str) -> PathBuf {
+    let mut path = thumbnail.with_file_name("originals");
+    path.push(thumbnail.file_name().unwrap_or_default());
+    path.with_extension(ext)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let dir = path.parent().context("missing image directory")?;
+    fs::create_dir_all(dir)?;
+    let mut file = NamedTempFile::new_in(dir)?;
+    file.write_all(bytes)?;
+    file.persist(path)?;
+    Ok(())
+}
+
+/// 拡張子や Content-Type が実データと異なる場合も、元画像は実際の形式で保存する。
+pub(crate) fn save_cover(bytes: &[u8], dst: &Path) -> anyhow::Result<String> {
+    let format = image::guess_format(bytes)?;
+    let img = image::load_from_memory_with_format(bytes, format)?;
+    let dst_width_px = 400;
     let width = NonZeroU32::new(img.width()).ok_or_else(|| anyhow::anyhow!("invalid width"))?;
     let height = NonZeroU32::new(img.height()).ok_or_else(|| anyhow::anyhow!("invalid height"))?;
     let mut src_image = fr::Image::from_vec_u8(
@@ -67,78 +73,70 @@ pub fn resize_image(src: &str, dst: &str, dst_width_px: u32) -> anyhow::Result<(
             .ok_or_else(|| anyhow::anyhow!("invalid dst height"))?;
     let mut dst_image = fr::Image::new(dst_width, dst_height, src_image.pixel_type());
     let mut dst_view = dst_image.view_mut();
-    let mut resizer = fr::Resizer::new(fr::ResizeAlg::Convolution(fr::FilterType::Box));
+    let mut resizer = fr::Resizer::new(fr::ResizeAlg::Convolution(fr::FilterType::Lanczos3));
     resizer.resize(&src_image.view(), &mut dst_view)?;
     alpha_mul_div.divide_alpha_inplace(&mut dst_view)?;
 
-    let mut result_buf = BufWriter::new(fs::File::create(&dst)?);
-    image::codecs::png::PngEncoder::new(&mut result_buf).write_image(
-        dst_image.buffer(),
-        dst_width.get(),
-        dst_height.get(),
-        ColorType::Rgba8,
-    )?;
+    let encoded = webp::Encoder::from_rgba(dst_image.buffer(), dst_width.get(), dst_height.get())
+        .encode_simple(false, 85.0)
+        .map_err(|err| anyhow::anyhow!("WebP encoding failed: {err:?}"))?;
 
-    Ok(())
-}
-
-pub async fn save_thumbnail(
-    resolver: &dyn SavePathResolver,
-    id: &StrId<Work>,
-    url: &str,
-    width: u32,
-) -> anyhow::Result<()> {
-    if url.is_empty() {
-        return Ok(());
+    let ext = match format {
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::Png => "png",
+        ImageFormat::WebP => "webp",
+        ImageFormat::Gif => "gif",
+        _ => "png",
+    };
+    let original = original_path(dst, ext);
+    if ext == "png" && format != ImageFormat::Png {
+        // WebView で表示できない形式は原寸の PNG に変換する。
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, ImageFormat::Png)?;
+        write_atomic(&original, png.get_ref())?;
+    } else {
+        write_atomic(&original, bytes)?;
     }
-    let (_orig, resized) = build_thumbnail_paths(resolver, id, url)?;
-    if Path::new(&resized).exists() {
-        return Ok(());
+    write_atomic(dst, &encoded)?;
+    // カタログの差し替えで形式が変わった場合に古い元画像を選ばない。
+    for old in ORIGINAL_EXTENSIONS {
+        if old != ext {
+            let _ = fs::remove_file(original_path(dst, old));
+        }
     }
-    let (orig, resized) = build_thumbnail_paths(resolver, id, url)?;
-    download_to_file(url, &orig).await?;
-    resize_image(&orig, &resized, width)?;
-    Ok(())
+    Ok(original.to_string_lossy().into_owned())
 }
 
 pub struct ThumbnailServiceImpl {
-    resolver: std::sync::Arc<dyn SavePathResolver>,
+    resolver: Arc<dyn SavePathResolver>,
 }
 
 impl ThumbnailServiceImpl {
-    pub fn new(resolver: std::sync::Arc<dyn SavePathResolver>) -> Self {
+    pub fn new(resolver: Arc<dyn SavePathResolver>) -> Self {
         Self { resolver }
     }
 }
 
 impl ThumbnailService for ThumbnailServiceImpl {
-    async fn save_thumbnail(&self, id: &StrId<Work>, url: &str) -> anyhow::Result<()> {
-        save_thumbnail(self.resolver.as_ref(), id, url, 400).await
+    fn cached_original(&self, id: &StrId<Work>) -> Option<String> {
+        for thumbnail in self.resolver.thumbnail_candidates(&id.value) {
+            for ext in ORIGINAL_EXTENSIONS {
+                let path = original_path(&thumbnail, ext);
+                if path.is_file() {
+                    return Some(path.to_string_lossy().into_owned());
+                }
+            }
+        }
+        None
+    }
+
+    async fn save_thumbnail(&self, id: &StrId<Work>, url: &str) -> anyhow::Result<String> {
+        let dst = self.resolver.thumbnail_webp_path(&id.value);
+        let bytes = download(url).await?;
+        tokio::task::spawn_blocking(move || save_cover(&bytes, Path::new(&dst))).await?
     }
 
     async fn get_thumbnail_size(&self, id: &StrId<Work>) -> anyhow::Result<Option<(u32, u32)>> {
-        let resized = self.resolver.thumbnail_png_path(&id.value);
-        if !Path::new(&resized).exists() {
-            return Ok(None);
-        }
-        match image::image_dimensions(resized) {
-            Ok((w, h)) => Ok(Some((w, h))),
-            Err(_) => Ok(None),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn resize_image_拡張子と異なるpng形式を読み取る() {
-        let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("source.jpg");
-        let dst = dir.path().join("result.png");
-        image::RgbImage::new(4, 2)
-            .save_with_format(&src, image::ImageFormat::Png)
-            .unwrap();
-        super::resize_image(src.to_str().unwrap(), dst.to_str().unwrap(), 8).unwrap();
-        assert_eq!(image::image_dimensions(dst).unwrap(), (8, 4));
+        Ok(image::image_dimensions(self.resolver.thumbnail_path(&id.value)).ok())
     }
 }

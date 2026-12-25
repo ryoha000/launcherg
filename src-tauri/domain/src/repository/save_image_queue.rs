@@ -13,6 +13,7 @@ pub trait ImageSaveQueueRepository {
         dst_path: &str,
         preprocess: ImagePreprocess,
     ) -> anyhow::Result<Id<ImageSaveQueueRow>>;
+    async fn latest_thumbnail_url(&mut self, work_id: &str) -> anyhow::Result<Option<String>>;
     async fn list(
         &mut self,
         unfinished: bool,

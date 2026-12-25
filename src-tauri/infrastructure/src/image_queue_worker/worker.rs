@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use domain::repository::manager::RepositoryManager;
 use domain::repository::save_image_queue::ImageSaveQueueRepository;
 use domain::repository::RepositoriesExt;
-use domain::save_image_queue::ImageSrcType;
+use domain::save_image_queue::{ImagePreprocess, ImageSrcType};
 use domain::service::image_queue_event::ImageQueueWorkerEventHandler;
 use domain::service::save_path_resolver::SavePathResolver;
 use domain::windows::shell_link::ShellLink as _;
@@ -70,7 +70,7 @@ where
             let _ = h.on_worker_started().await;
         }
         loop {
-            let items = self
+            let mut items = self
                 .manager
                 .run(|repos| {
                     Box::pin(async move {
@@ -81,6 +81,15 @@ where
                 .await?;
             if items.is_empty() {
                 break;
+            }
+            // アップデート前に登録され、まだ処理していない PNG のジョブも WebP にする。
+            for item in &mut items {
+                if matches!(item.preprocess, ImagePreprocess::ResizeForWidth400) {
+                    item.dst_path = Path::new(&item.dst_path)
+                        .with_extension("webp")
+                        .to_string_lossy()
+                        .into_owned();
+                }
             }
             // 1) バッチ内ショートカットのパスをユニーク収集
             let shortcut_srcs: Vec<String> = {
@@ -123,7 +132,10 @@ where
                             if let Some(h) = &event_handler {
                                 let _ = h.on_item_started(&item).await;
                             }
-                            if Path::new(&item.dst_path).exists() {
+                            // サムネイルの再登録はカタログ変更を含むため、保存済みでも更新する。
+                            if !matches!(item.preprocess, ImagePreprocess::ResizeForWidth400)
+                                && Path::new(&item.dst_path).exists()
+                            {
                                 return Ok(());
                             }
 
@@ -139,6 +151,10 @@ where
 
                             match decision {
                                 SourceDecision::FallbackDefaultAndSkip { reason } => {
+                                    if matches!(item.preprocess, ImagePreprocess::ResizeForWidth400)
+                                    {
+                                        anyhow::bail!("thumbnail source unavailable: {reason}");
+                                    }
                                     let dst = item.dst_path.clone();
                                     tokio::task::spawn_blocking(move || {
                                         IconServiceImpl::write_default_icon(&dst)

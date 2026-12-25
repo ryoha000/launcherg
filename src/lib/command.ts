@@ -262,6 +262,10 @@ export async function commandGetWorkDetailsByWorkId(workId: string) {
   return await invoke<WorkDetailsVm | null>('get_work_details_by_work_id', { workId })
 }
 
+export async function commandGetWorkOriginalImage(workId: string) {
+  return await invoke<string | null>('get_work_original_image', { workId })
+}
+
 // Work Paths
 export interface WorkLnkVm { id: number, lnkPath: string }
 export interface WorkPathsVm { lnks: WorkLnkVm[] }

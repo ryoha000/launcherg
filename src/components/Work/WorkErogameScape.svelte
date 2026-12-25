@@ -2,9 +2,8 @@
   import { onMount } from 'svelte'
   import { get } from 'svelte/store'
   import WorkLayout from '@/components/Work/WorkLayout.svelte'
-  import { useWorkDetailsByWorkIdQuery } from '@/lib/data/queries/workDetails'
+  import { useWorkDetailsByWorkIdQuery, useWorkInformationQuery, useWorkOriginalImageQuery } from '@/lib/data/queries/workDetails'
   import { useEvent } from '@/lib/event'
-  import { works } from '@/store/works'
 
   interface Props {
     workId: string
@@ -14,14 +13,9 @@
   const { workId, autoPlay = false }: Props = $props()
 
   const workDetailQuery = useWorkDetailsByWorkIdQuery(workId)
+  const originalImageQuery = useWorkOriginalImageQuery(workId)
   const appEvent = useEvent()
-  const erogameScapeId = $derived($workDetailQuery.data?.erogamescapeId)
-  const workInformationPromise = $derived.by(async () => {
-    if (!erogameScapeId) {
-      return undefined
-    }
-    return await works.get(erogameScapeId)
-  })
+  const workInformationQuery = useWorkInformationQuery(workDetailQuery)
 
   onMount(() => {
     void appEvent.startListen('appSignal:refetchWork', ({ event }) => {
@@ -44,18 +38,17 @@
 
 <div class='h-full w-full overflow-x-hidden overflow-y-auto'>
   <div class='min-h-0 w-full flex justify-center'>
-    {#await workInformationPromise}
+    {#if $workDetailQuery.data}
+      <WorkLayout
+        workDetail={$workDetailQuery.data}
+        originalPath={$originalImageQuery.isPending ? undefined : $originalImageQuery.data ?? null}
+        workInformation={$workInformationQuery.data ?? undefined}
+        {autoPlay}
+      />
+    {:else}
       <div class='h-full w-full flex items-center justify-center'>
         <span class='text-gray-500'>Loading...</span>
       </div>
-    {:then workInformation}
-      {#if $workDetailQuery.data}
-        <WorkLayout workDetail={$workDetailQuery.data} {workInformation} {autoPlay} />
-      {:else}
-        <div class='h-full w-full flex items-center justify-center'>
-          <span class='text-gray-500'>Loading...</span>
-        </div>
-      {/if}
-    {/await}
+    {/if}
   </div>
 </div>

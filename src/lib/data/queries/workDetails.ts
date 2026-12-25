@@ -1,11 +1,12 @@
 import type { WorkDetailsVm } from '@/lib/command'
 import { createMutation, createQuery } from '@tanstack/svelte-query'
-import { get } from 'svelte/store'
-import { commandGetWorkDetailsAll, commandGetWorkDetailsByWorkId, commandSetWorksHidden } from '@/lib/command'
+import { derived, get } from 'svelte/store'
+import { commandGetWorkDetailsAll, commandGetWorkDetailsByWorkId, commandGetWorkOriginalImage, commandSetWorksHidden } from '@/lib/command'
 import { queryClient } from '@/lib/data/queryClient'
 import { queryKeys } from '@/lib/data/queryKeys'
 import { showErrorToast, showInfoToast, showUndoToast } from '@/lib/toast'
 import { sidebarWorks } from '@/store/sidebarWorks'
+import { works } from '@/store/works'
 
 interface VisibilityChange {
   workIds: string[]
@@ -51,5 +52,27 @@ export function useWorkDetailsByWorkIdQuery(workId: string) {
   return createQuery<WorkDetailsVm | null>({
     queryKey: queryKeys.workDetails.byId(workId),
     queryFn: () => commandGetWorkDetailsByWorkId(workId),
+    networkMode: 'always',
   })
+}
+
+export function useWorkOriginalImageQuery(workId: string) {
+  return createQuery<string | null>({
+    queryKey: queryKeys.workDetails.originalImage(workId),
+    queryFn: () => commandGetWorkOriginalImage(workId),
+    networkMode: 'always',
+    retry: false,
+  })
+}
+
+export function useWorkInformationQuery(details: ReturnType<typeof useWorkDetailsByWorkIdQuery>) {
+  return createQuery(derived(details, ({ data }) => {
+    const id = data?.erogamescapeId ?? 0
+    return {
+      queryKey: queryKeys.workDetails.information(id),
+      queryFn: async () => (await works.get(id)) ?? null,
+      enabled: !!id,
+      retry: false,
+    }
+  }))
 }

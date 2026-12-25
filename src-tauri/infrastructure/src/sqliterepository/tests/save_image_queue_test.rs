@@ -52,3 +52,35 @@ async fn save_image_queue_normal_flows() {
         assert_eq!(r.count(false).await.unwrap(), 1);
     }
 }
+
+#[tokio::test]
+async fn latest_thumbnail_url_作品ごとに成功した最新の画像だけを返す() {
+    let db = TestDatabase::new().await.unwrap();
+    let repo = db.sqlite_repository();
+    let mut queue = repo.image_queue();
+    let thumb = ImagePreprocess::ResizeForWidth400;
+    let icon = ImagePreprocess::ResizeAndCropSquare256;
+    for (file, src, process) in [
+        (r"old\one.png", "old", thumb),
+        ("new/one.webp", "new", thumb),
+        (r"old\two.png", "legacy", thumb),
+        (r"old\one.png", "icon", icon),
+        ("new/one.webp", "failed", thumb),
+        ("new/one.webp", "pending", thumb),
+    ] {
+        let id = queue
+            .enqueue(src, ImageSrcType::Url, file, process)
+            .await
+            .unwrap();
+        match src {
+            "failed" => queue.mark_failed(id, "error").await.unwrap(),
+            "pending" => (),
+            _ => queue.mark_finished(id).await.unwrap(),
+        }
+    }
+
+    for (id, expected) in [("one", Some("new")), ("two", Some("legacy")), ("ne", None)] {
+        let actual = queue.latest_thumbnail_url(id).await.unwrap();
+        assert_eq!(actual.as_deref(), expected);
+    }
+}

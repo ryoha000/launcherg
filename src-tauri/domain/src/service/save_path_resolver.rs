@@ -46,6 +46,40 @@ pub trait SavePathResolver {
             .to_string_lossy()
             .to_string()
     }
+    fn thumbnail_webp_path(&self, id: &str) -> String {
+        PathBuf::from(self.thumbnails_dir())
+            .join(format!("{id}.webp"))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    // 保存先を変更した場合も、移動前の標準ディレクトリを読み取り対象に含める。
+    fn thumbnail_candidates(&self, id: &str) -> Vec<PathBuf> {
+        let current = PathBuf::from(self.thumbnail_webp_path(id));
+        let default = PathBuf::from(self.root_dir())
+            .join("thumbnails")
+            .join(format!("{id}.webp"));
+        if current == default {
+            vec![current]
+        } else {
+            vec![current, default]
+        }
+    }
+
+    fn thumbnail_path(&self, id: &str) -> String {
+        let candidates = self.thumbnail_candidates(id);
+        for webp in &candidates {
+            if webp.is_file() {
+                return webp.to_string_lossy().into_owned();
+            }
+            let png = webp.with_extension("png");
+            if png.is_file() {
+                return png.to_string_lossy().into_owned();
+            }
+        }
+        candidates[0].to_string_lossy().into_owned()
+    }
+
     fn thumbnail_png_path(&self, id: &str) -> String {
         PathBuf::from(self.thumbnails_dir())
             .join(format!("{}.png", id))

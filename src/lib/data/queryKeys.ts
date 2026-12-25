@@ -4,6 +4,8 @@ export const queryKeys = {
   workDetails: {
     all: () => ['workDetails'] as const,
     byId: (id: string) => ['workDetails', id] as const,
+    information: (id: number) => ['workInformation', id] as const,
+    originalImage: (id: string) => ['workDetails', id, 'originalImage'] as const,
   },
   workLnk: {
     all: () => ['workLnk'] as const,

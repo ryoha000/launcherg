@@ -11,6 +11,8 @@ pub mod sqliterepository;
 #[cfg(test)]
 mod test_support;
 pub mod thumbnail;
+#[cfg(test)]
+mod thumbnail_test;
 pub mod windowsimpl;
 pub mod work_linker;
 pub mod work_registration;

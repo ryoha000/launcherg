@@ -77,5 +77,7 @@
       </button>
     </div>
   {/if} -->
-  <WorkErogameScape {workId} {autoPlay} />
+  {#key workId}
+    <WorkErogameScape {workId} {autoPlay} />
+  {/key}
 </div>

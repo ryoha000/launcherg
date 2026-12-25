@@ -318,8 +318,9 @@ where
 
                         // サムネイル処理
                         if let Some(ref thumb_apply) = req.insert.thumbnail {
-                            let thumb_dst = resolver.thumbnail_png_path(&work_id.value);
-                            let thumb_exists = Path::new(&thumb_dst).exists();
+                            let thumb_dst = resolver.thumbnail_webp_path(&work_id.value);
+                            let thumb_exists =
+                                Path::new(&resolver.thumbnail_path(&work_id.value)).is_file();
 
                             if should_apply_image(
                                 thumb_apply.strategy.clone(),

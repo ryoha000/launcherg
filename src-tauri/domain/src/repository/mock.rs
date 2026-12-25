@@ -421,6 +421,13 @@ impl crate::repository::save_image_queue::ImageSaveQueueRepository for TestRepos
             .enqueue(image_url, src_type, dst_path, preprocess)
             .await
     }
+    async fn latest_thumbnail_url(&mut self, work_id: &str) -> anyhow::Result<Option<String>> {
+        self.image_queue
+            .lock()
+            .await
+            .latest_thumbnail_url(work_id)
+            .await
+    }
     async fn list(
         &mut self,
         unfinished: bool,

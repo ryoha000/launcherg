@@ -78,7 +78,7 @@ async fn enqueue_missing_catalog_thumbnails_画像のない登録作品のみ再
             .expect_enqueue()
             .times(1)
             .withf(|src, _, dst, _| {
-                src == "https://example.com/cover.jpg" && dst.ends_with("missing.png")
+                src == "https://example.com/cover.jpg" && dst.ends_with("missing.webp")
             })
             .returning(|_, _, _, _| Box::pin(async { Ok(Id::new(1)) }));
     }
