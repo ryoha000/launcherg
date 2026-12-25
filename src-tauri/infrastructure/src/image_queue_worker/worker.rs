@@ -1,5 +1,5 @@
 use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::stream::{self, StreamExt};
@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use domain::repository::manager::RepositoryManager;
 use domain::repository::save_image_queue::ImageSaveQueueRepository;
 use domain::repository::RepositoriesExt;
-use domain::save_image_queue::{ImagePreprocess, ImageSrcType};
+use domain::save_image_queue::{ImagePreprocess, ImageSaveQueueRow, ImageSrcType};
 use domain::service::image_queue_event::ImageQueueWorkerEventHandler;
 use domain::service::save_path_resolver::SavePathResolver;
 use domain::windows::shell_link::ShellLink as _;
@@ -16,8 +16,8 @@ use domain::windows::WindowsExt;
 
 use crate::icon::IconServiceImpl;
 
-use super::preprocess::run_preprocess;
-use super::resolver::resolve_source_with_shortcut_metas;
+use super::preprocess::{run_preprocess, RemoteImage};
+use super::resolver::resolve_local;
 use super::types::SourceDecision;
 
 pub struct ImageQueueWorker<M, R, W>
@@ -65,10 +65,22 @@ where
     }
 
     pub async fn drain_until_empty(&self) -> anyhow::Result<()> {
+        // 別プロセスも同じ未処理行を読めるため、取得前から完了記録まで DB ごとに
+        // 1 ワーカーに限定する。ネットワーク待ちの間も DB 自体の書き込みは妨げない。
+        let lock_path = Path::new(&self.resolver.db_file_path()).with_extension("image-queue.lock");
+        let _worker_lock = crate::file_lock::lock_exclusive(lock_path).await?;
         if let Some(handler) = &self.event_handler {
-            let h = Arc::clone(handler);
-            let _ = h.on_worker_started().await;
+            let _ = handler.on_worker_started().await;
         }
+        let result = self.drain().await;
+        if let Some(handler) = &self.event_handler {
+            // 読み込み・記録に失敗したときも、残っている進捗ログを保存する。
+            let _ = handler.on_worker_finished().await;
+        }
+        result
+    }
+
+    async fn drain(&self) -> anyhow::Result<()> {
         loop {
             let mut items = self
                 .manager
@@ -116,115 +128,117 @@ where
                     .await??
                 };
             let shortcut_metas = Arc::new(shortcut_metas);
-
-            // 3) 並列処理（前処理/デフォルトアイコンは spawn_blocking）
-            let concurrency: usize = 8;
-            stream::iter(items)
-                .for_each_concurrent(concurrency, |item| {
-                    let manager = Arc::clone(&self.manager);
-                    let resolver = Arc::clone(&self.resolver);
-                    let windows = Arc::clone(&self.windows);
-                    let shortcut_metas = Arc::clone(&shortcut_metas);
-                    let event_handler = self.event_handler.as_ref().map(Arc::clone);
-
+            // 同時処理中の画像と直後に再利用する画像だけを残し、バッチ全体の画素を保持しない。
+            let mut downloads: HashMap<String, Arc<RemoteImage>> = HashMap::new();
+            let mut writers = HashMap::with_capacity(items.len());
+            let mut completed = stream::iter(items)
+                .map(|item| {
+                    downloads.retain(|url, image| *url == item.src || Arc::strong_count(image) > 1);
+                    let remote = matches!(item.src_type, ImageSrcType::Url)
+                        .then(|| downloads.entry(item.src.clone()).or_default().clone());
+                    let shortcut_metas = &shortcut_metas;
+                    // 登録順に同じ保存先の直前の処理とだけつなぐ。変換後のパスを使うので
+                    // 旧 PNG のジョブと新しい WebP のジョブも同時に上書きしない。
+                    let (finished, wait) = tokio::sync::oneshot::channel();
+                    let previous = writers.insert(PathBuf::from(&item.dst_path), wait);
                     async move {
-                        let result: anyhow::Result<()> = async {
-                            if let Some(h) = &event_handler {
-                                let _ = h.on_item_started(&item).await;
-                            }
-                            // サムネイルの再登録はカタログ変更を含むため、保存済みでも更新する。
-                            if !matches!(item.preprocess, ImagePreprocess::ResizeForWidth400)
-                                && Path::new(&item.dst_path).exists()
-                            {
-                                return Ok(());
-                            }
-
-                            // 決定（ショートカットは事前メタを使用して追加の COM 呼び出しを避ける）
-                            let decision = resolve_source_with_shortcut_metas(
-                                &*windows,
-                                &*resolver,
-                                &item.src,
-                                item.src_type,
-                                Some(&*shortcut_metas),
-                            )
-                            .await?;
-
-                            match decision {
-                                SourceDecision::FallbackDefaultAndSkip { reason } => {
-                                    if matches!(item.preprocess, ImagePreprocess::ResizeForWidth400)
-                                    {
-                                        anyhow::bail!("thumbnail source unavailable: {reason}");
-                                    }
-                                    let dst = item.dst_path.clone();
-                                    tokio::task::spawn_blocking(move || {
-                                        IconServiceImpl::write_default_icon(&dst)
-                                    })
-                                    .await??;
-                                    // フォールバックは成功扱いではなく、エラーとして記録する
-                                    let msg = format!(
-                                        "fallback: {}; wrote default icon. src={} src_type={:?}",
-                                        reason, item.src, item.src_type
-                                    );
-                                    return Err(anyhow::anyhow!(msg));
-                                }
-                                SourceDecision::Use(local) => {
-                                    let src_path = local.path().to_string();
-                                    let dst_path = item.dst_path.clone();
-                                    let preprocess = item.preprocess;
-                                    tokio::task::spawn_blocking(move || {
-                                        run_preprocess(&src_path, &dst_path, preprocess)
-                                    })
-                                    .await??;
-                                }
-                            }
-
-                            Ok(())
+                        if let Some(previous) = previous {
+                            let _ = previous.await;
                         }
-                        .await;
-
-                        match result {
-                            Ok(_) => {
-                                let finished_id = item.id.clone();
-                                let _ = manager
-                                    .run(|repos| {
-                                        Box::pin(async move {
-                                            let mut iq = repos.image_queue();
-                                            let _ = iq.mark_finished(finished_id).await;
-                                            Ok::<(), anyhow::Error>(())
-                                        })
-                                    })
-                                    .await;
-                                if let Some(h) = &event_handler {
-                                    let _ = h.on_item_succeeded(&item).await;
-                                }
-                            }
-                            Err(e) => {
-                                let failed_id = item.id.clone();
-                                let failed_id_value = failed_id.value;
-                                let msg = format!("failed id={} err={:#}", failed_id_value, e);
-                                let _ = manager
-                                    .run(|repos| {
-                                        let msg = msg.clone();
-                                        Box::pin(async move {
-                                            let mut iq = repos.image_queue();
-                                            let _ = iq.mark_failed(failed_id, &msg).await;
-                                            Ok::<(), anyhow::Error>(())
-                                        })
-                                    })
-                                    .await;
-                                if let Some(h) = &event_handler {
-                                    let _ = h.on_item_failed(&item, &msg).await;
-                                }
-                            }
-                        }
+                        let error = self
+                            .process_item(&item, shortcut_metas, remote)
+                            .await
+                            .err()
+                            .map(|e| format!("failed id={} err={e:#}", item.id.value));
+                        let _ = finished.send(());
+                        (item, error)
                     }
                 })
-                .await;
-        }
-        if let Some(handler) = &self.event_handler {
-            let h = Arc::clone(handler);
-            let _ = h.on_worker_finished().await;
+                .buffer_unordered(8);
+
+            // 通信・変換中はDBの書き込みロックを取らない。遅い1件を待たずに進捗を確定する。
+            while let Some(first) = completed.next().await {
+                let mut batch = vec![first];
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(40);
+                while let Ok(Some(row)) = tokio::time::timeout_at(deadline, completed.next()).await
+                {
+                    batch.push(row);
+                }
+                self.save_results(&batch).await?;
+            }
         }
         Ok(())
+    }
+
+    async fn save_results(
+        &self,
+        batch: &[(ImageSaveQueueRow, Option<String>)],
+    ) -> anyhow::Result<()> {
+        self.manager
+            .run(|repos| Box::pin(async move { repos.image_queue().mark_results(batch).await }))
+            .await?;
+        if let Some(handler) = &self.event_handler {
+            for (item, error) in batch {
+                let _ = match error {
+                    Some(message) => handler.on_item_failed(item, message).await,
+                    None => handler.on_item_succeeded(item).await,
+                };
+            }
+            if let Err(error) = handler.flush().await {
+                log::warn!("画像処理ログを保存できませんでした: {error:#}");
+            }
+        }
+        Ok(())
+    }
+
+    async fn process_item(
+        &self,
+        item: &ImageSaveQueueRow,
+        shortcut_metas: &Arc<HashMap<String, domain::file::LnkMetadata>>,
+        remote: Option<Arc<RemoteImage>>,
+    ) -> anyhow::Result<()> {
+        if let Some(h) = &self.event_handler {
+            let _ = h.on_item_started(item).await;
+        }
+        // サムネイルの再登録はカタログ変更を含むため、保存済みでも更新する。
+        if !matches!(item.preprocess, ImagePreprocess::ResizeForWidth400)
+            && Path::new(&item.dst_path).exists()
+        {
+            return Ok(());
+        }
+
+        if let Some(remote) = remote {
+            return remote.save(item).await;
+        }
+
+        // シェルや外部プログラムの応答待ち、変換、作業ファイルの後始末を同じスレッドで完結させる。
+        let resolver = self.resolver.clone();
+        let metas = shortcut_metas.clone();
+        let src = item.src.clone();
+        let dst = item.dst_path.clone();
+        let src_type = item.src_type;
+        let preprocess = item.preprocess;
+        tokio::task::spawn_blocking(move || {
+            #[cfg(windows)]
+            if matches!(preprocess, ImagePreprocess::ResizeAndCropSquare256) {
+                if let Some(icon) = super::resolver::read_icon(&src, src_type, &metas) {
+                    let pixels = crate::image_resize::ResizeSource::new(icon.into())?;
+                    return crate::icon::save_square_icon(&pixels, &dst, 256);
+                }
+            }
+            match resolve_local(resolver.as_ref(), &src, src_type, &metas)? {
+                SourceDecision::Use(local) => run_preprocess(local.path(), &dst, preprocess),
+                SourceDecision::FallbackDefaultAndSkip { reason } => {
+                    if matches!(preprocess, ImagePreprocess::ResizeForWidth400) {
+                        anyhow::bail!("thumbnail source unavailable: {reason}");
+                    }
+                    IconServiceImpl::write_default_icon(&dst)?;
+                    anyhow::bail!(
+                        "fallback: {reason}; wrote default icon. src={src} src_type={src_type:?}"
+                    );
+                }
+            }
+        })
+        .await?
     }
 }

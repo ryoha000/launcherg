@@ -6,12 +6,14 @@ use derive_new::new;
 use futures::FutureExt;
 
 use domain::{
-    native_host_log::{HostLogLevel, HostLogType},
+    native_host_log::{HostLogLevel, HostLogType, NewNativeHostLog},
     pubsub::{
         ImageQueueItemErrorPayload, ImageQueueItemPayload, ImageQueueWorkerStatusPayload,
         PubSubEvent, PubSubService,
     },
-    repository::{manager::RepositoryManager, RepositoriesExt},
+    repository::{
+        manager::RepositoryManager, native_host_log::NativeHostLogRepository, RepositoriesExt,
+    },
     save_image_queue::ImageSaveQueueRow,
     service::image_queue_event::ImageQueueWorkerEventHandler,
 };
@@ -23,6 +25,7 @@ where
     R: RepositoriesExt + Send + Sync + 'static,
 {
     manager: Arc<M>,
+    pending: Arc<std::sync::Mutex<Vec<NewNativeHostLog>>>,
     _marker: std::marker::PhantomData<R>,
 }
 
@@ -34,8 +37,25 @@ where
     pub fn new(manager: Arc<M>) -> Self {
         Self {
             manager,
+            pending: Arc::default(),
             _marker: std::marker::PhantomData,
         }
+    }
+
+    fn record(&self, level: HostLogLevel, typ: HostLogType, message: String) {
+        self.pending.lock().unwrap().push(NewNativeHostLog {
+            level,
+            r#type: typ,
+            message,
+            created_at: chrono::Utc::now(),
+        });
+    }
+
+    fn item_message(item: &ImageSaveQueueRow) -> String {
+        format!(
+            "id={} src_type={:?} src=\"{}\" dst=\"{}\"",
+            item.id.value, item.src_type, item.src, item.dst_path
+        )
     }
 }
 
@@ -44,149 +64,70 @@ where
     M: RepositoryManager<R>,
     R: RepositoriesExt + Send + Sync + 'static,
 {
+    fn flush(&self) -> futures::future::BoxFuture<'static, Result<()>> {
+        let logs = std::mem::take(&mut *self.pending.lock().unwrap());
+        let manager = Arc::clone(&self.manager);
+        async move {
+            manager
+                .run(move |repos| Box::pin(async move { repos.host_log().insert_logs(logs).await }))
+                .await
+        }
+        .boxed()
+    }
+
     fn on_worker_started(&self) -> futures::future::BoxFuture<'static, Result<()>> {
-        let manager = Arc::clone(&self.manager);
-        async move {
-            let _ = manager
-                .run(|repos| {
-                    Box::pin(async move {
-                        use domain::repository::native_host_log::NativeHostLogRepository as _;
-                        repos
-                            .host_log()
-                            .insert_log(
-                                HostLogLevel::Info,
-                                HostLogType::ImageQueueWorkerStarted,
-                                "",
-                            )
-                            .await?;
-                        Ok::<(), anyhow::Error>(())
-                    })
-                })
-                .await;
-            Ok(())
-        }
-        .boxed()
+        self.record(
+            HostLogLevel::Info,
+            HostLogType::ImageQueueWorkerStarted,
+            String::new(),
+        );
+        self.flush()
     }
+
     fn on_worker_finished(&self) -> futures::future::BoxFuture<'static, Result<()>> {
-        let manager = Arc::clone(&self.manager);
-        async move {
-            let _ = manager
-                .run(|repos| {
-                    Box::pin(async move {
-                        use domain::repository::native_host_log::NativeHostLogRepository as _;
-                        repos
-                            .host_log()
-                            .insert_log(
-                                HostLogLevel::Info,
-                                HostLogType::ImageQueueWorkerFinished,
-                                "",
-                            )
-                            .await?;
-                        Ok::<(), anyhow::Error>(())
-                    })
-                })
-                .await;
-            Ok(())
-        }
-        .boxed()
+        self.record(
+            HostLogLevel::Info,
+            HostLogType::ImageQueueWorkerFinished,
+            String::new(),
+        );
+        self.flush()
     }
+
     fn on_item_started(
         &self,
         item: &ImageSaveQueueRow,
     ) -> futures::future::BoxFuture<'static, Result<()>> {
-        let manager = Arc::clone(&self.manager);
-        let item = item.clone();
-        async move {
-            let msg = format!(
-                "id={} src_type={:?} src=\"{}\" dst=\"{}\"",
-                item.id.value, item.src_type, item.src, item.dst_path
-            );
-            let _ = manager
-                .run(|repos| {
-                    let msg = msg.clone();
-                    Box::pin(async move {
-                        use domain::repository::native_host_log::NativeHostLogRepository as _;
-                        repos
-                            .host_log()
-                            .insert_log(
-                                HostLogLevel::Info,
-                                HostLogType::ImageQueueItemStarted,
-                                msg.as_str(),
-                            )
-                            .await?;
-                        Ok::<(), anyhow::Error>(())
-                    })
-                })
-                .await;
-            Ok(())
-        }
-        .boxed()
+        self.record(
+            HostLogLevel::Info,
+            HostLogType::ImageQueueItemStarted,
+            Self::item_message(item),
+        );
+        futures::future::ready(Ok(())).boxed()
     }
+
     fn on_item_succeeded(
         &self,
         item: &ImageSaveQueueRow,
     ) -> futures::future::BoxFuture<'static, Result<()>> {
-        let manager = Arc::clone(&self.manager);
-        let item = item.clone();
-        async move {
-            let msg = format!(
-                "id={} src_type={:?} src=\"{}\" dst=\"{}\"",
-                item.id.value, item.src_type, item.src, item.dst_path
-            );
-            let _ = manager
-                .run(|repos| {
-                    let msg = msg.clone();
-                    Box::pin(async move {
-                        use domain::repository::native_host_log::NativeHostLogRepository as _;
-                        repos
-                            .host_log()
-                            .insert_log(
-                                HostLogLevel::Info,
-                                HostLogType::ImageQueueItemSucceeded,
-                                msg.as_str(),
-                            )
-                            .await?;
-                        Ok::<(), anyhow::Error>(())
-                    })
-                })
-                .await;
-            Ok(())
-        }
-        .boxed()
+        self.record(
+            HostLogLevel::Info,
+            HostLogType::ImageQueueItemSucceeded,
+            Self::item_message(item),
+        );
+        futures::future::ready(Ok(())).boxed()
     }
+
     fn on_item_failed(
         &self,
         item: &ImageSaveQueueRow,
         error_message: &str,
     ) -> futures::future::BoxFuture<'static, Result<()>> {
-        let manager = Arc::clone(&self.manager);
-        let item = item.clone();
-        let error_message = error_message.to_string();
-        async move {
-            let msg = format!(
-                "id={} src_type={:?} src=\"{}\" dst=\"{}\" err=\"{}\"",
-                item.id.value, item.src_type, item.src, item.dst_path, error_message
-            );
-            let _ = manager
-                .run(|repos| {
-                    let msg = msg.clone();
-                    Box::pin(async move {
-                        use domain::repository::native_host_log::NativeHostLogRepository as _;
-                        repos
-                            .host_log()
-                            .insert_log(
-                                HostLogLevel::Error,
-                                HostLogType::ImageQueueItemFailed,
-                                msg.as_str(),
-                            )
-                            .await?;
-                        Ok::<(), anyhow::Error>(())
-                    })
-                })
-                .await;
-            Ok(())
-        }
-        .boxed()
+        self.record(
+            HostLogLevel::Error,
+            HostLogType::ImageQueueItemFailed,
+            format!("{} err=\"{}\"", Self::item_message(item), error_message),
+        );
+        futures::future::ready(Ok(())).boxed()
     }
 }
 
@@ -263,9 +204,9 @@ where
         async move {
             let payload = ImageQueueItemPayload::new(
                 item.id.value.to_string(),
-                item.src.clone(),
+                item.src,
                 item.src_type as i32,
-                item.dst_path.clone(),
+                item.dst_path,
             );
             let _ = pubsub.notify(PubSubEvent::ImageQueueItemStarted(payload));
             Ok(())
@@ -281,9 +222,9 @@ where
         async move {
             let payload = ImageQueueItemPayload::new(
                 item.id.value.to_string(),
-                item.src.clone(),
+                item.src,
                 item.src_type as i32,
-                item.dst_path.clone(),
+                item.dst_path,
             );
             let _ = pubsub.notify(PubSubEvent::ImageQueueItemSucceeded(payload));
             Ok(())
@@ -313,6 +254,16 @@ pub struct ImageQueueCompositeHandler {
 }
 
 impl ImageQueueWorkerEventHandler for ImageQueueCompositeHandler {
+    fn flush(&self) -> futures::future::BoxFuture<'static, Result<()>> {
+        let handlers = self.handlers.clone();
+        async move {
+            for handler in &handlers {
+                handler.flush().await?;
+            }
+            Ok(())
+        }
+        .boxed()
+    }
     fn on_worker_started(&self) -> futures::future::BoxFuture<'static, Result<()>> {
         let handlers = self.handlers.clone();
         async move {

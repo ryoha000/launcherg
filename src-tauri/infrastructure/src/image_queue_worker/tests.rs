@@ -33,6 +33,12 @@ impl SavePathResolver for TestResolver {
     fn root_dir(&self) -> String {
         self.root.clone()
     }
+    fn tmp_unique_path_with_ext(&self, extension: &str) -> String {
+        Path::new(&self.root)
+            .join(format!("temp-{}.{extension}", uuid::Uuid::new_v4()))
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 struct TestWindows {
@@ -460,18 +466,40 @@ async fn resolve_local_src_path_のテスト() {
 }
 
 #[test]
-#[ignore]
-fn handle_exe_成功なら_pathを返す_要sidecar設置() {
-    // このテストは実行ファイルと同ディレクトリに extract-icon.exe が必要
-    // 適切なスタブを配置できる環境でのみ実行してください
-    let dst_dir = TempDir::new().unwrap();
-    let dst = dst_dir.path().join("exe_success.png");
-    let exe = "C:/Windows/System32/notepad.exe"; // 例: 適当なexe
-    let resolver_impl = TestResolver::new("/tmp".to_string());
-    let res = resolver::exe::resolve(&resolver_impl, exe).unwrap();
-    match res {
-        SourceDecision::Use(local) => assert_eq!(local.path(), dst.to_string_lossy()),
-        _ => panic!("expected Path"),
+fn resolve_exe_sidecarの出力は使用後に削除され失敗時は既定画像に戻る() {
+    // Arrange
+    crate::test_support::ensure_extract_icon_sidecar();
+    let dir = TempDir::new().unwrap();
+    let resolver_impl = TestResolver::new(dir.path().to_string_lossy().into_owned());
+    struct Case {
+        src: std::path::PathBuf,
+        extracted: bool,
+    }
+    for case in [
+        Case {
+            src: crate::test_support::icon_source_exe(),
+            extracted: true,
+        },
+        Case {
+            src: dir.path().join("missing.exe"),
+            extracted: false,
+        },
+    ] {
+        // Act
+        let decision = resolver::exe::resolve(&resolver_impl, &case.src.to_string_lossy()).unwrap();
+
+        // Assert
+        match decision {
+            SourceDecision::Use(local) => {
+                assert!(case.extracted);
+                let path = Path::new(local.path());
+                assert_eq!(path.parent(), Some(dir.path()));
+                let bytes = std::fs::read(path).unwrap();
+                image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
+            }
+            SourceDecision::FallbackDefaultAndSkip { .. } => assert!(!case.extracted),
+        }
+        assert!(dir.path().read_dir().unwrap().next().is_none());
     }
 }
 
@@ -563,6 +591,275 @@ async fn resolve_local_src_pathに実際のファイルを渡してアイコン�
 }
 
 #[tokio::test]
+#[ignore = "task bench:tauri:image-worker で明示的に実行する"]
+async fn bench_image_worker_保存済みの千件を処理する() -> anyhow::Result<()> {
+    use crate::sqliterepository::{
+        driver::Db,
+        sqliterepository::{SqliteRepositories, SqliteRepositoryManager},
+    };
+    use domain::repository::{save_image_queue::ImageSaveQueueRepository, RepositoriesExt};
+
+    let tmp = TempDir::new()?;
+    let db = Db::from_path(tmp.path().join("worker.db3").to_str().unwrap()).await;
+    let pool = db.pool_arc();
+    let manager = Arc::new(SqliteRepositoryManager::new(pool.clone()));
+    let repos = SqliteRepositories::new_from_pool(pool.clone());
+    let resolver = Arc::new(TestResolver::new(tmp.path().to_string_lossy().to_string()));
+    let windows = Arc::new(TestWindows::new(MockShellLink::new()));
+    let file = tmp.path().join("existing.png");
+    write_small_png(&file.to_string_lossy(), 8, 8);
+    let handler = Arc::new(ImageQueueHostLogHandler::new(manager.clone()));
+    let worker =
+        super::ImageQueueWorker::new_with_event_handler(manager, resolver, windows, handler);
+    for _ in 0..3 {
+        sqlx::query("DELETE FROM save_image_queue")
+            .execute(&*pool)
+            .await?;
+        sqlx::query("DELETE FROM native_messaging_host_logs")
+            .execute(&*pool)
+            .await?;
+        let jobs = (0..1000)
+            .map(|i| domain::save_image_queue::NewImageSave {
+                src: format!("local-{i}"),
+                src_type: ImageSrcType::Path,
+                dst_path: file.to_string_lossy().into_owned(),
+                preprocess: ImagePreprocess::None,
+            })
+            .collect();
+        repos.image_queue().enqueue_batch(jobs).await?;
+        let start = std::time::Instant::now();
+        worker.drain_until_empty().await?;
+        println!("image_worker_1000={:?}", start.elapsed());
+        assert_eq!(repos.image_queue().count(true).await?, 0);
+        assert_eq!(repos.image_queue().count(false).await?, 1000);
+        let logs: Vec<(i32, i32)> = sqlx::query_as(
+            "SELECT type,COUNT(*) FROM native_messaging_host_logs GROUP BY type ORDER BY type",
+        )
+        .fetch_all(&*pool)
+        .await?;
+        assert_eq!(logs, [(10, 1), (11, 1), (20, 1000), (21, 1000)]);
+    }
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn drain_until_empty_独立した二つのワーカーが同じ画像を二重取得しない() -> anyhow::Result<()>
+{
+    use crate::sqliterepository::{
+        driver::Db,
+        sqliterepository::{SqliteRepositories, SqliteRepositoryManager},
+    };
+    use domain::repository::{save_image_queue::ImageSaveQueueRepository, RepositoriesExt};
+    use domain::save_image_queue::NewImageSave;
+    use std::time::Duration;
+
+    let root = TempDir::new()?;
+    let resolver = Arc::new(TestResolver::new(
+        root.path().to_string_lossy().into_owned(),
+    ));
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(120))
+                .set_body_bytes(include_bytes!("../icon/test_src.jpg").to_vec()),
+        )
+        .mount(&server)
+        .await;
+    // アプリと Native Host に相当する接続・ワーカーを独立して作る。
+    let db1 = Db::from_path(&resolver.db_file_path()).await;
+    let db2 = Db::from_path(&resolver.db_file_path()).await;
+    let build = |db: &Db| {
+        super::ImageQueueWorker::new(
+            Arc::new(SqliteRepositoryManager::new(db.pool_arc())),
+            resolver.clone(),
+            Arc::new(TestWindows::new(MockShellLink::new())),
+        )
+    };
+    let app = build(&db1);
+    let host = build(&db2);
+    let mut queue = SqliteRepositories::new_from_pool(db1.pool_arc()).image_queue();
+    let target = root.path().join("cover.webp");
+    queue
+        .enqueue_batch(vec![NewImageSave {
+            src: format!("{}/cover.jpg", server.uri()),
+            src_type: ImageSrcType::Url,
+            dst_path: target.to_string_lossy().into_owned(),
+            preprocess: ImagePreprocess::ResizeForWidth400,
+        }])
+        .await?;
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::try_join!(app.drain_until_empty(), host.drain_until_empty())
+    })
+    .await??;
+
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(image::image_dimensions(target)?.0, 400);
+    assert!(queue.list(true, 1).await?.is_empty());
+    let done = queue.list(false, 10).await?;
+    assert_eq!(done.len(), 1);
+    assert!(done[0].last_error.is_none());
+    db1.pool_arc().close().await;
+    db2.pool_arc().close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "task bench:tauri:image-worker で明示的に実行する"]
+async fn bench_image_worker_百作品のアイコンと表紙を変換する() -> anyhow::Result<()> {
+    use crate::sqliterepository::{
+        driver::Db,
+        sqliterepository::{SqliteRepositories, SqliteRepositoryManager},
+    };
+    use domain::repository::{save_image_queue::ImageSaveQueueRepository, RepositoriesExt};
+    use domain::save_image_queue::NewImageSave;
+
+    let root = TempDir::new()?;
+    let server = wiremock::MockServer::start().await;
+    let input = include_bytes!("../icon/test_src.jpg");
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(input.to_vec()))
+        .mount(&server)
+        .await;
+    let db = Db::from_path(root.path().join("images.db3").to_str().unwrap()).await;
+    let pool = db.pool_arc();
+    let manager = Arc::new(SqliteRepositoryManager::new(pool.clone()));
+    let repos = SqliteRepositories::new_from_pool(pool.clone());
+    let resolver = Arc::new(TestResolver::new(
+        root.path().to_string_lossy().into_owned(),
+    ));
+    let windows = Arc::new(TestWindows::new(MockShellLink::new()));
+    let worker = super::ImageQueueWorker::new(manager, resolver, windows);
+    for run in 0..5 {
+        let dir = TempDir::new_in(&root)?;
+        let mut jobs = Vec::with_capacity(200);
+        for id in 0..100 {
+            for (extension, preprocess) in [
+                ("png", ImagePreprocess::ResizeAndCropSquare256),
+                ("webp", ImagePreprocess::ResizeForWidth400),
+            ] {
+                jobs.push(NewImageSave {
+                    src: format!("{}/{id}.jpg", server.uri()),
+                    src_type: ImageSrcType::Url,
+                    dst_path: dir
+                        .path()
+                        .join(format!("{id}.{extension}"))
+                        .to_string_lossy()
+                        .into_owned(),
+                    preprocess,
+                });
+            }
+        }
+        repos.image_queue().enqueue_batch(jobs).await?;
+        let start = std::time::Instant::now();
+        worker.drain_until_empty().await?;
+        let elapsed = start.elapsed();
+        let requests = server.received_requests().await.unwrap().len() / (run + 1);
+        println!("image_worker_pairs_100={elapsed:?} requests={requests}");
+        assert_eq!(requests, 100);
+        assert_eq!(repos.image_queue().count(true).await?, 0);
+        for id in 0..100 {
+            assert_eq!(
+                image::image_dimensions(dir.path().join(format!("{id}.png")))?,
+                (256, 256)
+            );
+            assert_eq!(
+                image::image_dimensions(dir.path().join(format!("{id}.webp")))?.0,
+                400
+            );
+            assert_eq!(
+                std::fs::read(dir.path().join(format!("originals/{id}.jpg")))?,
+                input
+            );
+        }
+    }
+    pool.close().await;
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "task bench:tauri:image-worker で明示的に実行する"]
+async fn bench_image_worker_ローカルの実行ファイル32本からアイコンを抽出する() -> anyhow::Result<()>
+{
+    crate::test_support::ensure_extract_icon_sidecar();
+    let exe = crate::test_support::icon_source_exe();
+    let root = TempDir::new()?;
+    let mut sources = Vec::new();
+    for id in 1..=32 {
+        let path = root.path().join(format!("{id}.exe"));
+        std::fs::copy(&exe, &path)?;
+        sources.push(path);
+    }
+
+    for _ in 0..3 {
+        let dir = TempDir::new_in(&root)?;
+        let repos = TestRepositories::default();
+        let manager = Arc::new(TestRepositoryManager::new(repos.clone()));
+        let resolver = Arc::new(TestResolver::new(dir.path().to_string_lossy().into_owned()));
+        let lock = Path::new(&resolver.db_file_path()).with_extension("image-queue.lock");
+        let worker = super::ImageQueueWorker::new(
+            manager,
+            resolver,
+            Arc::new(TestWindows::new(MockShellLink::new())),
+        );
+        let jobs = sources
+            .iter()
+            .enumerate()
+            .map(|(index, path)| ImageSaveQueueRow {
+                id: Id::new(index as i32 + 1),
+                src: path.to_string_lossy().into_owned(),
+                src_type: ImageSrcType::Exe,
+                dst_path: dir
+                    .path()
+                    .join(format!("{index}.png"))
+                    .to_string_lossy()
+                    .into_owned(),
+                preprocess: ImagePreprocess::ResizeAndCropSquare256,
+                last_error: None,
+            })
+            .collect();
+        {
+            let mut queue = repos.image_queue.lock().await;
+            queue
+                .expect_list()
+                .once()
+                .return_once(move |_, _| Box::pin(async move { Ok(jobs) }));
+            queue
+                .expect_list()
+                .once()
+                .return_once(|_, _| Box::pin(async { Ok(vec![]) }));
+            queue
+                .expect_mark_finished()
+                .times(32)
+                .returning(|_| Box::pin(async { Ok(()) }));
+        }
+        let start = std::time::Instant::now();
+        worker.drain_until_empty().await?;
+        println!("image_worker_exe_32={:?}", start.elapsed());
+        // DB と同じ場所に保持するロックだけを除外し、アイコン処理の一時ファイルを検出する。
+        let outputs = dir
+            .path()
+            .read_dir()?
+            .collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(
+            outputs.iter().filter(|entry| entry.path() != lock).count(),
+            32,
+            "作業ファイルが残っています"
+        );
+        for index in 0..32 {
+            assert_eq!(
+                image::image_dimensions(dir.path().join(format!("{index}.png")))?,
+                (256, 256)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn drain_until_empty_成功コピー_only_mark_finished() {
     let repos = TestRepositories::default();
     let manager = Arc::new(TestRepositoryManager::new(repos.clone()));
@@ -610,6 +907,59 @@ async fn drain_until_empty_成功コピー_only_mark_finished() {
     worker.drain_until_empty().await.unwrap();
 
     assert!(Path::new(&dst).exists());
+}
+
+#[tokio::test]
+async fn drain_until_empty_状態保存に失敗したら未完了ジョブを無限に再取得しない() {
+    for succeeded in [true, false] {
+        let repos = TestRepositories::default();
+        let manager = Arc::new(TestRepositoryManager::new(repos.clone()));
+        let tmp = TempDir::new().unwrap();
+        let resolver = Arc::new(TestResolver::new(tmp.path().to_string_lossy().into_owned()));
+        let dst = tmp.path().join("dst.png");
+        if succeeded {
+            write_small_png(&dst.to_string_lossy(), 8, 8);
+        }
+        let row = ImageSaveQueueRow {
+            id: Id::new(42),
+            src: tmp
+                .path()
+                .join("missing.png")
+                .to_string_lossy()
+                .into_owned(),
+            src_type: ImageSrcType::Path,
+            dst_path: dst.to_string_lossy().into_owned(),
+            preprocess: ImagePreprocess::None,
+            last_error: None,
+        };
+        {
+            let mut queue = repos.image_queue.lock().await;
+            queue
+                .expect_list()
+                .times(1)
+                .return_once(move |_, _| Box::pin(async move { Ok(vec![row]) }));
+            if succeeded {
+                queue
+                    .expect_mark_finished()
+                    .times(1)
+                    .returning(|_| Box::pin(async { anyhow::bail!("保存失敗") }));
+            } else {
+                queue
+                    .expect_mark_failed()
+                    .times(1)
+                    .returning(|_, _| Box::pin(async { anyhow::bail!("保存失敗") }));
+            }
+        }
+        let worker = super::ImageQueueWorker::new(
+            manager,
+            resolver,
+            Arc::new(TestWindows::new(MockShellLink::new())),
+        );
+        assert_eq!(
+            worker.drain_until_empty().await.unwrap_err().to_string(),
+            "保存失敗"
+        );
+    }
 }
 
 #[tokio::test]
@@ -754,6 +1104,148 @@ async fn drain_until_empty_url経由_一時ファイル削除される() {
 }
 
 #[tokio::test]
+async fn drain_until_empty_保存先が同じ表紙を登録順に更新する() -> anyhow::Result<()> {
+    use crate::sqliterepository::{
+        driver::Db,
+        sqliterepository::{SqliteRepositories, SqliteRepositoryManager},
+    };
+    use domain::repository::{save_image_queue::ImageSaveQueueRepository, RepositoriesExt};
+    use domain::save_image_queue::NewImageSave;
+    use std::time::Duration;
+
+    let root = TempDir::new()?;
+    let resolver = Arc::new(TestResolver::new(
+        root.path().to_string_lossy().into_owned(),
+    ));
+    let db = Db::from_path(&resolver.db_file_path()).await;
+    let mut queue = SqliteRepositories::new_from_pool(db.pool_arc()).image_queue();
+    let worker = super::ImageQueueWorker::new(
+        Arc::new(SqliteRepositoryManager::new(db.pool_arc())),
+        resolver,
+        Arc::new(TestWindows::new(MockShellLink::new())),
+    );
+    let server = wiremock::MockServer::start().await;
+    let mut jobs = Vec::new();
+    for (path, delay, height, dst) in [
+        ("/old", 250, 600, "cover.png"),
+        ("/new", 0, 400, "cover.webp"),
+        ("/other", 0, 200, "other.webp"),
+    ] {
+        let mut body = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(400, height).write_to(&mut body, image::ImageFormat::Png)?;
+        wiremock::Mock::given(wiremock::matchers::path(path))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(delay))
+                    .set_body_bytes(body.into_inner()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        jobs.push(NewImageSave {
+            src: format!("{}{path}", server.uri()),
+            src_type: ImageSrcType::Url,
+            dst_path: root.path().join(dst).to_string_lossy().into_owned(),
+            preprocess: ImagePreprocess::ResizeForWidth400,
+        });
+    }
+    queue.enqueue_batch(jobs).await?;
+    worker.drain_until_empty().await?;
+
+    server.verify().await;
+    let done = queue.list(false, 10).await?;
+    assert_eq!(done.len(), 3);
+    assert!(done.iter().all(|item| item.last_error.is_none()));
+    for (path, height) in [
+        ("cover.webp", 400),
+        ("originals/cover.png", 400),
+        ("other.webp", 200),
+    ] {
+        assert_eq!(
+            image::image_dimensions(root.path().join(path))?,
+            (400, height),
+            "{path}"
+        );
+    }
+    db.pool_arc().close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn drain_until_empty_同一urlの取得を共有し保存エラーは個別に扱う() -> anyhow::Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let input = include_bytes!("../icon/test_src.jpg");
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(input.to_vec()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let tmp = TempDir::new()?;
+    let resolver = Arc::new(TestResolver::new(tmp.path().to_string_lossy().into_owned()));
+    let repos = TestRepositories::default();
+    let manager = Arc::new(TestRepositoryManager::new(repos.clone()));
+    let worker = super::ImageQueueWorker::new(
+        manager,
+        resolver,
+        Arc::new(TestWindows::new(MockShellLink::new())),
+    );
+    let url = format!("{}/without-extension?version=1", server.uri());
+    let rows = [
+        (1, "icon.png", ImagePreprocess::ResizeAndCropSquare256),
+        (2, "cover.webp", ImagePreprocess::ResizeForWidth400),
+        (
+            3,
+            "missing-dir/icon.png",
+            ImagePreprocess::ResizeAndCropSquare256,
+        ),
+        (4, "copy.jpg", ImagePreprocess::None),
+    ]
+    .into_iter()
+    .map(|(id, path, preprocess)| ImageSaveQueueRow {
+        id: Id::new(id),
+        src: url.clone(),
+        src_type: ImageSrcType::Url,
+        dst_path: tmp.path().join(path).to_string_lossy().into_owned(),
+        preprocess,
+        last_error: None,
+    })
+    .collect();
+    {
+        let mut iq = repos.image_queue.lock().await;
+        iq.expect_list()
+            .once()
+            .return_once(move |_, _| Box::pin(async move { Ok(rows) }));
+        iq.expect_list()
+            .once()
+            .return_once(|_, _| Box::pin(async { Ok(vec![]) }));
+        iq.expect_mark_finished()
+            .times(3)
+            .withf(|id| id.value != 3)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        iq.expect_mark_failed()
+            .once()
+            .withf(|id, _| id.value == 3)
+            .returning(|_, _| Box::pin(async { Ok(()) }));
+    }
+
+    worker.drain_until_empty().await?;
+
+    server.verify().await;
+    assert_eq!(
+        image::image_dimensions(tmp.path().join("icon.png"))?,
+        (256, 256)
+    );
+    assert_eq!(
+        image::image_dimensions(tmp.path().join("cover.webp"))?.0,
+        400
+    );
+    for name in ["originals/cover.jpg", "copy.jpg"] {
+        assert_eq!(std::fs::read(tmp.path().join(name))?, input);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn drain_until_empty_イベントハンドラ_pubsub通知が発火する() {
     // Arrange
     #[derive(Clone, Default)]
@@ -885,12 +1377,16 @@ async fn drain_until_empty_イベントハンドラ_host_log_が書き込まれ�
         iq.expect_mark_failed().times(0);
     }
     {
-        // 4回のログ呼び出し（開始/アイテム開始/成功/終了）を期待
+        // ワーカーの開始と終了は即時、個別の開始・成功は同じ書き込みで保存する。
         let mut host_log = repos.host_log.lock().await;
-        host_log
-            .expect_insert_log()
-            .times(4)
-            .returning(|_, _, _| std::pin::Pin::from(Box::new(async { Ok(()) })));
+        host_log.expect_insert_logs().times(3).returning({
+            let mut batches = [vec![10], vec![20, 21], vec![11]].into_iter();
+            move |logs| {
+                let types: Vec<_> = logs.iter().map(|log| log.r#type as i32).collect();
+                assert_eq!(types, batches.next().unwrap());
+                Box::pin(async { Ok(()) })
+            }
+        });
     }
 
     let mut mock = MockShellLink::new();

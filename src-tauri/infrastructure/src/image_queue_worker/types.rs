@@ -1,5 +1,3 @@
-use std::path::Path;
-
 /// 画像ソースの解決結果
 #[derive(Debug)]
 pub enum SourceDecision {
@@ -24,6 +22,9 @@ impl LocalSource {
             _cleanup: cleanup,
         }
     }
+    pub fn temporary(path: String) -> Self {
+        Self::new(path.clone(), Cleanup::DeleteOnDrop { path })
+    }
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -44,10 +45,7 @@ impl Drop for Cleanup {
         match self {
             Cleanup::None => {}
             Cleanup::DeleteOnDrop { path } => {
-                let p = Path::new(path);
-                if p.exists() {
-                    let _ = std::fs::remove_file(p);
-                }
+                let _ = std::fs::remove_file(path);
             }
         }
     }

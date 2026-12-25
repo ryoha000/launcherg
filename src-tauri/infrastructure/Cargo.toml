@@ -23,6 +23,7 @@ tauri = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
 reqwest = { workspace = true }
+bytes = "1"
 image = { workspace = true }
 webp = { workspace = true }
 tempfile = { workspace = true }
@@ -32,6 +33,7 @@ url = { workspace = true }
 ico = { workspace = true }
 axum = { workspace = true }
 windows = { workspace = true, features = [
+  "Win32_Graphics_Imaging",
   "Win32_System_Diagnostics_ToolHelp"
 ] }
 uuid = { workspace = true }

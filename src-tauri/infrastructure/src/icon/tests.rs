@@ -65,6 +65,35 @@ fn 正方形に縮小して中央切り抜きされる() {
 }
 
 #[test]
+fn save_square_icon_縦横と奇数幅と半透明の中央画素を維持する() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("icon.png");
+    for (width, height) in [(19, 8), (8, 19), (8, 8), (10, 8), (8, 10)] {
+        let input = image::RgbaImage::from_fn(width, height, |x, y| {
+            // 半透明で乗算・除算しても同じ色に戻る成分だけを用いる。
+            image::Rgba([
+                if x % 2 == 0 { 255 } else { 0 },
+                if y % 2 == 0 { 255 } else { 0 },
+                255,
+                128,
+            ])
+        });
+        let expected =
+            image::imageops::crop_imm(&input, (width - 8) / 2, (height - 8) / 2, 8, 8).to_image();
+        let image = crate::image_resize::ResizeSource::new(input.into())?;
+
+        super::save_square_icon(&image, path.to_str().unwrap(), 8)?;
+
+        assert_eq!(
+            image::open(&path)?.into_rgba8(),
+            expected,
+            "{width}x{height}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn 既知入力から同一画像が生成される() {
     // 入力と期待出力（リポジトリ内に生成済み）
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

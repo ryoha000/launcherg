@@ -30,6 +30,37 @@ impl WindowsExt for TestWindows {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn read_icon_指定アイコンを優先し省略されたら実行先を使う() -> anyhow::Result<()> {
+    use domain::save_image_queue::ImageSrcType;
+    let src = "test.lnk";
+    let exe = crate::test_support::icon_source_exe();
+    let ico = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../icons/icon.ico");
+    let expected = domain::file::decode_ico(ico.to_str().unwrap())?;
+    let mut metas = HashMap::from([(
+        src.to_owned(),
+        LnkMetadata {
+            path: exe.to_string_lossy().into_owned(),
+            icon: ico.to_string_lossy().into_owned(),
+        },
+    )]);
+
+    let image = super::read_icon(src, ImageSrcType::Shortcut, &metas).unwrap();
+    assert_eq!(image.dimensions(), (expected.width(), expected.height()));
+    assert!(image.as_raw().as_slice() == expected.rgba_data());
+    metas.get_mut(src).unwrap().icon.clear();
+    let direct = super::read_icon(exe.to_str().unwrap(), ImageSrcType::Exe, &metas).unwrap();
+    assert_eq!(
+        super::read_icon(src, ImageSrcType::Shortcut, &metas).unwrap(),
+        direct
+    );
+    metas.get_mut(src).unwrap().icon = "missing.ico".into();
+    assert!(super::read_icon(src, ImageSrcType::Shortcut, &metas).is_none());
+    assert!(super::read_icon(src, ImageSrcType::Path, &metas).is_none());
+    Ok(())
+}
+
 #[test]
 fn shortcut_メタにicoなら一時png() {
     let mut mock = MockShellLink::new();
@@ -59,7 +90,10 @@ fn shortcut_メタにicoなら一時png() {
     let res = resolve(&win, &resolver, "C:/links/app.lnk");
     match res {
         Ok(super::super::types::SourceDecision::Use(local)) => {
-            assert!(local.path().ends_with(".png"));
+            let path = std::path::PathBuf::from(local.path());
+            assert!(path.is_file() && local.path().ends_with(".png"));
+            drop(local);
+            assert!(!path.exists());
         }
         _ => panic!("unexpected"),
     }

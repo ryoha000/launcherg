@@ -4,6 +4,7 @@ pub mod heuristic_duplicate_resolver;
 pub mod heuristic_metadata_extractor;
 pub mod icon;
 pub mod image_queue_worker;
+mod image_resize;
 pub mod local_file_system;
 pub mod native_messaging;
 pub mod pubsubimpl;

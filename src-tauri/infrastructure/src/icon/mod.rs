@@ -6,6 +6,7 @@ use std::{fs, path::Path};
 use std::sync::Arc;
 use tauri::AppHandle;
 
+use crate::image_resize::ResizeSource;
 use crate::thumbnail as thumb;
 use anyhow::Context as _;
 use domain::file::save_icon_to_png as domain_save_icon_to_png;
@@ -13,7 +14,7 @@ use domain::service::save_path_resolver::{DirsSavePathResolver, SavePathResolver
 use domain::{icon::IconService, works::Work, StrId};
 use fast_image_resize as fr;
 use image::{io::Reader as ImageReader, ColorType, ImageEncoder};
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 
 // (tests use `process_square_icon` exposed at module scope below)
 
@@ -22,59 +23,38 @@ pub fn process_square_icon(src: &str, dst: &str, target_short_px: u32) -> anyhow
         .context("open image failed")?
         .decode()
         .context("decode image failed")?;
-    let src_w = img.width();
-    let src_h = img.height();
+    save_square_icon(&ResizeSource::new(img)?, dst, target_short_px)
+}
 
-    let dst_w;
-    let dst_h;
-    if src_w <= src_h {
-        dst_w = target_short_px;
-        dst_h = ((src_h as f32 / src_w as f32) * target_short_px as f32).round() as u32;
+pub(crate) fn save_square_icon(source: &ResizeSource, dst: &str, side: u32) -> anyhow::Result<()> {
+    let (w, h) = source.dimensions();
+    let (width, height) = if w <= h {
+        (side, ((h as f32 / w as f32) * side as f32).round() as u32)
     } else {
-        dst_h = target_short_px;
-        dst_w = ((src_w as f32 / src_h as f32) * target_short_px as f32).round() as u32;
+        (((w as f32 / h as f32) * side as f32).round() as u32, side)
+    };
+    let mut pixels = source.resize(width, height, fr::FilterType::Box)?;
+
+    // 横長なら中央の各行を先頭に詰める。縦長なら中央の連続した範囲を直接使える。
+    let row = side as usize * 4;
+    let stride = width as usize * 4;
+    let x = ((width - side) / 2) as usize * 4;
+    let y = ((height - side) / 2) as usize;
+    if stride != row {
+        for i in 0..side as usize {
+            let start = i * stride + x;
+            pixels.copy_within(start..start + row, i * row);
+        }
     }
-
-    let width = std::num::NonZeroU32::new(src_w).ok_or_else(|| anyhow::anyhow!("invalid width"))?;
-    let height =
-        std::num::NonZeroU32::new(src_h).ok_or_else(|| anyhow::anyhow!("invalid height"))?;
-    let mut src_image = fr::Image::from_vec_u8(
-        width,
-        height,
-        img.to_rgba8().into_raw(),
-        fr::PixelType::U8x4,
-    )?;
-
-    let alpha_mul_div = fr::MulDiv::default();
-    alpha_mul_div.multiply_alpha_inplace(&mut src_image.view_mut())?;
-
-    let dst_width =
-        std::num::NonZeroU32::new(dst_w).ok_or_else(|| anyhow::anyhow!("invalid dst width"))?;
-    let dst_height =
-        std::num::NonZeroU32::new(dst_h).ok_or_else(|| anyhow::anyhow!("invalid dst height"))?;
-    let mut dst_image = fr::Image::new(dst_width, dst_height, src_image.pixel_type());
-    let mut dst_view = dst_image.view_mut();
-    let mut resizer = fr::Resizer::new(fr::ResizeAlg::Convolution(fr::FilterType::Box));
-    resizer.resize(&src_image.view(), &mut dst_view)?;
-    alpha_mul_div.divide_alpha_inplace(&mut dst_view)?;
-
-    let resized_rgba = dst_image.buffer().to_vec();
-    let mut resized = image::RgbaImage::from_raw(dst_w, dst_h, resized_rgba)
-        .ok_or_else(|| anyhow::anyhow!("failed to construct rgba image"))?;
-
-    let x = ((dst_w.saturating_sub(target_short_px)) / 2).min(dst_w);
-    let y = ((dst_h.saturating_sub(target_short_px)) / 2).min(dst_h);
-    let cropped =
-        image::imageops::crop_imm(&mut resized, x, y, target_short_px, target_short_px).to_image();
-
-    let mut result_buf = BufWriter::new(fs::File::create(&dst)?);
-    image::codecs::png::PngEncoder::new(&mut result_buf).write_image(
-        &cropped,
-        target_short_px,
-        target_short_px,
+    let start = y * stride;
+    let mut out = BufWriter::new(fs::File::create(dst)?);
+    image::codecs::png::PngEncoder::new(&mut out).write_image(
+        &pixels[start..start + row * side as usize],
+        side,
+        side,
         ColorType::Rgba8,
     )?;
-
+    out.flush()?;
     Ok(())
 }
 
@@ -119,7 +99,6 @@ impl IconServiceImpl {
     pub(crate) fn write_default_icon(save_path: &str) -> anyhow::Result<()> {
         let bytes = include_bytes!("../../../icons/notfound.png");
         let mut file = std::fs::File::create(save_path)?;
-        use std::io::Write as _;
         file.write_all(bytes)?;
         Ok(())
     }
@@ -174,7 +153,7 @@ impl IconService for IconServiceImpl {
                     .ok()
                     .and_then(|u| {
                         u.path_segments()
-                            .and_then(|s| s.last())
+                            .and_then(|mut s| s.next_back())
                             .map(|s| s.to_string())
                     })
                     .unwrap_or_else(|| "icon".to_string());
@@ -201,7 +180,7 @@ impl IconService for IconServiceImpl {
                     .ok()
                     .and_then(|u| {
                         u.path_segments()
-                            .and_then(|s| s.last())
+                            .and_then(|mut s| s.next_back())
                             .map(|s| s.to_string())
                     })
                     .unwrap_or_else(|| "icon".to_string());

@@ -115,38 +115,20 @@ pub fn save_ico_to_png(
     Ok(handle)
 }
 
-pub fn save_ico_to_png_sync(file_path: &str, save_png_path: &str) -> anyhow::Result<()> {
-    // Read an ICO file from disk:
-    let file = std::fs::File::open(file_path)?;
-    let icon_dir = ico::IconDir::read(file)?;
-
-    let largest_entry = icon_dir
+pub fn decode_ico(file_path: &str) -> anyhow::Result<ico::IconImage> {
+    let dir = ico::IconDir::read(std::fs::File::open(file_path)?)?;
+    // 同じ幅の画像が複数あれば、従来通り先頭のものを使う。
+    let largest = dir
         .entries()
-        .into_iter()
-        .fold(None, |largest, v| match largest {
-            None => {
-                return Some(v);
-            }
-            Some(largest) => {
-                if largest.width() < v.width() {
-                    return Some(v);
-                }
-                return Some(largest);
-            }
-        });
+        .iter()
+        .min_by_key(|entry| std::cmp::Reverse(entry.width()))
+        .ok_or_else(|| anyhow::anyhow!("icon_dir.entries() is empty"))?;
+    Ok(largest.decode()?)
+}
 
-    if let Some(entry) = largest_entry {
-        // Decode the first entry into an image:
-        let image = entry.decode()?;
-        // You can get raw RGBA pixel data to pass to another image library:
-        let rgba = image.rgba_data();
-        assert_eq!(rgba.len(), (4 * image.width() * image.height()) as usize);
-        // Alternatively, you can save the image as a PNG file:
-        let file = std::fs::File::create(save_png_path)?;
-        Ok(image.write_png(file)?)
-    } else {
-        return Err(anyhow::anyhow!("icon_dir.entries() is empty"));
-    }
+pub fn save_ico_to_png_sync(file_path: &str, save_png_path: &str) -> anyhow::Result<()> {
+    let image = decode_ico(file_path)?;
+    Ok(image.write_png(std::fs::File::create(save_png_path)?)?)
 }
 
 pub fn save_exe_file_png(

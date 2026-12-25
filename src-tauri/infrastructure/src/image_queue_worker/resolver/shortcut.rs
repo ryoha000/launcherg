@@ -7,7 +7,7 @@ use domain::windows::shell_link::ShellLink as _;
 use domain::windows::WindowsExt;
 
 use super::exe;
-use crate::image_queue_worker::types::{Cleanup, LocalSource, SourceDecision};
+use crate::image_queue_worker::types::{LocalSource, SourceDecision};
 
 /// ショートカット（.lnk / .url など）由来の画像ソースを解決する。
 pub fn resolve<W: WindowsExt>(
@@ -87,9 +87,9 @@ fn try_resolve_field(
 
     let result = match ext.as_deref() {
         Some("ico") => {
-            let tmp_png = resolver.tmp_unique_path_with_ext("png");
-            save_ico_to_png_sync(trimmed, &tmp_png)?;
-            Some(LocalSource::new(tmp_png, Cleanup::None))
+            let local = LocalSource::temporary(resolver.tmp_unique_path_with_ext("png"));
+            save_ico_to_png_sync(trimmed, local.path())?;
+            Some(local)
         }
         Some("exe") => match exe::resolve(resolver, trimmed)? {
             SourceDecision::Use(local) => Some(local),
