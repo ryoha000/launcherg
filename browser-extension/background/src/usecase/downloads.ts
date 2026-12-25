@@ -49,6 +49,52 @@ export async function startIntentDownloads(storeId: string, urls: string[]): Pro
   return started
 }
 
+// 完了イベントを受け取れなかった分だけを再確認する。全ファイルのIDが
+// 保存される前にブラウザが終了したときは、開始時刻とURLからも復旧する。
+async function missedDownloads(entries: [string, DownloadIntentEntry][], targeted: boolean) {
+  const received = new Set<number>()
+  const wanted = new Set<number>()
+  const byUrl = new Set<string>()
+  let earliest = Number.POSITIVE_INFINITY
+  for (const [storeId, entry] of entries) {
+    if (entry.completed >= entry.expected && (entry.items?.length ?? 0) >= entry.expected)
+      continue
+    earliest = Math.min(earliest, entry.startedAt)
+    for (const item of entry.items ?? [])
+      received.add(item.id)
+    for (const id of entry.downloadIds ?? [])
+      wanted.add(id)
+    if (!targeted && (entry.downloadIds?.length ?? 0) < entry.expected)
+      byUrl.add(storeId)
+  }
+  for (const id of received)
+    wanted.delete(id)
+
+  if (byUrl.size) {
+    const startedAfter = new Date(earliest - 1000).toISOString()
+    const history = await chrome.downloads.search({ startedAfter })
+    return history.filter((item) => {
+      if (item.state === 'in_progress' || received.has(item.id))
+        return false
+      if (wanted.has(item.id))
+        return true
+      const storeId = storeIdFromUrl(item.url)
+      return storeId !== null && byUrl.has(storeId)
+    })
+  }
+
+  const ids = Array.from(wanted)
+  const result: chrome.downloads.DownloadItem[] = []
+  for (let i = 0; i < ids.length; i += 10) {
+    const rows = await Promise.all(ids.slice(i, i + 10).map(id => chrome.downloads.search({ id })))
+    for (const [item] of rows) {
+      if (item && item.state !== 'in_progress')
+        result.push(item)
+    }
+  }
+  return result
+}
+
 export function setupDownloadsHandler(context: HandlerContext): (manual?: boolean, storeId?: string, jobId?: string) => Promise<void> {
   const inFlight = new Set<string>()
 
@@ -93,15 +139,18 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
 
   async function recordItem(item: chrome.downloads.DownloadItem): Promise<string | null> {
     const entries = await readAllDownloadIntents()
-    const fromUrl = storeIdFromUrl(item.url)
     const storeId = Object.keys(entries).find(id => entries[id].downloadIds?.includes(item.id))
-      ?? (fromUrl && entries[fromUrl] ? fromUrl : null)
-    if (!storeId || Date.parse(item.startTime) < entries[storeId].startedAt - 1000)
+      ?? storeIdFromUrl(item.url)
+    if (!storeId || !Object.hasOwn(entries, storeId) || Date.parse(item.startTime) < entries[storeId].startedAt - 1000)
       return null
-    if (item.state === 'complete')
+    if (item.state === 'complete') {
       await incrementCompletedAndPushItem(storeId, stripDownloadItemFields(item))
-    else if (item.state === 'interrupted' && (!entries[storeId].downloadIds?.length || entries[storeId].downloadIds?.includes(item.id)))
-      await updateDownloadIntent(storeId, { lastError: `ダウンロードが中断しました: ${item.error ?? '不明なエラー'}` })
+    }
+    else if (item.state === 'interrupted' && (!entries[storeId].downloadIds?.length || entries[storeId].downloadIds?.includes(item.id))) {
+      const lastError = `ダウンロードが中断しました: ${item.error ?? '不明なエラー'}`
+      if (entries[storeId].lastError !== lastError)
+        await updateDownloadIntent(storeId, { lastError })
+    }
     return storeId
   }
 
@@ -122,15 +171,12 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
 
   async function runRetry(manual = false, targetStoreId?: string, jobId?: string): Promise<void> {
     const matchesTarget = (id: string, entry: DownloadIntentEntry) => (!targetStoreId || id === targetStoreId) && (!jobId || jobId.endsWith(`:${entry.store}:${id}:${entry.startedAt}`))
-    const entries = Object.fromEntries(Object.entries(await readAllDownloadIntents()).filter(([id, entry]) => matchesTarget(id, entry)))
-    if (!Object.keys(entries).length)
+    const entries = Object.entries(await readAllDownloadIntents()).filter(([id, entry]) => matchesTarget(id, entry))
+    if (!entries.length)
       return
-    // Reconcile completion events missed during a worker/browser restart.
-    const startedAfter = new Date(Math.min(...Object.values(entries).map(entry => entry.startedAt)) - 1000).toISOString()
-    const items = await chrome.downloads.search({ startedAfter })
+    const items = await missedDownloads(entries, !!targetStoreId)
     for (const item of items) {
-      if (targetStoreId && !entries[targetStoreId]?.downloadIds?.includes(item.id))
-        continue
+      // 履歴取得中に完了・再試行が入る場合があるため、変更対象だけは最新の登録を確認する。
       const storeId = await recordItem(item)
       if (manual && storeId && item.state === 'interrupted') {
         const entry = await getDownloadIntent(storeId)

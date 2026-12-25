@@ -82,6 +82,65 @@ describe('ダウンロード完了と復旧', () => {
     expect(sendJson.mock.calls[1]).toEqual(firstRequest)
   })
 
+  it('復旧時に無関係な履歴が1000件あっても保存領域の読込回数が増えない', async () => {
+    const sendJson = vi.fn(async () => ({ success: true, error: '', request_id: '' }))
+    const retry = setupDownloadsHandler(buildTestContext({ nativeMessenger: { sendJson } }))
+    await retry()
+    await registerDownloadIntent('RJ1', { store: 'DLsite', game: { storeId: 'RJ1' }, expected: 1, completed: 0, startedAt })
+    items = Array.from({ length: 1000 }, (_, i) => ({ ...item(i + 2), url: `https://example.test/unrelated/file-${i}` }))
+    items.push(item(1))
+    vi.mocked(chrome.storage.local.get).mockClear()
+    await retry()
+    expect(sendJson).toHaveBeenCalledOnce()
+    expect(vi.mocked(chrome.storage.local.get).mock.calls.length).toBeLessThanOrEqual(7)
+    expect((await readAllDownloadIntents()).RJ1).toBeUndefined()
+  })
+
+  it('分割で受取済みのファイルを定期復旧で書き戻さない', async () => {
+    const retry = setupDownloadsHandler(buildTestContext())
+    await retry()
+    await registerDownloadIntent('RJ1', { store: 'DLsite', game: { storeId: 'RJ1' }, expected: 2, completed: 0, startedAt, downloadIds: [1, 2] })
+    items = [item(1)]
+    await retry()
+    expect((await readAllDownloadIntents()).RJ1.completed).toBe(1)
+    vi.mocked(chrome.storage.local.set).mockClear()
+    vi.mocked(chrome.downloads.search).mockClear()
+    await retry()
+    expect(chrome.storage.local.set).not.toHaveBeenCalled()
+    expect(chrome.downloads.search).toHaveBeenCalledTimes(1)
+    expect(chrome.downloads.search).toHaveBeenCalledWith({ id: 2 })
+  })
+
+  it('iDを一部だけ保存できたときはIDとURLの両方から分割ファイルを回収する', async () => {
+    const sendJson = vi.fn(async () => ({ success: true, error: '', request_id: '' }))
+    const retry = setupDownloadsHandler(buildTestContext({ nativeMessenger: { sendJson } }))
+    await retry()
+    await registerDownloadIntent('RJ1', { store: 'DLsite', game: { storeId: 'RJ1' }, expected: 2, completed: 0, startedAt, downloadIds: [1] })
+    items = [
+      { ...item(1), url: 'https://example.test/redirect' },
+      { ...item(5), startTime: new Date(startedAt - 5000).toISOString() },
+      item(2),
+    ]
+    await retry()
+    expect(sendJson).toHaveBeenCalledOnce()
+    expect(sendJson).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.objectContaining({
+        value: expect.objectContaining({ items: [expect.objectContaining({ id: 1 }), expect.objectContaining({ id: 2 })] }),
+      }),
+    }))
+    expect(await readAllDownloadIntents()).toEqual({})
+  })
+
+  it('自動処理が待機中の登録完了分はダウンロード履歴を検索しない', async () => {
+    const retry = setupDownloadsHandler(buildTestContext())
+    await retry()
+    await registerDownloadIntent('RJ1', { store: 'DLsite', game: { storeId: 'RJ1' }, expected: 1, completed: 0, startedAt })
+    await updateDownloadIntent('RJ1', { completed: 1, items: [item(1)], nextRetryAt: Date.now() + 60_000 })
+    await retry()
+    expect(chrome.downloads.search).not.toHaveBeenCalled()
+    expect((await readAllDownloadIntents()).RJ1.completed).toBe(1)
+  })
+
   it('停止中に届いた完了を起動時に回収する', async () => {
     await registerDownloadIntent('RJ1', { store: 'DLsite', game: { storeId: 'RJ1' }, expected: 1, completed: 0, startedAt })
     items = [item(1)]

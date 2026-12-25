@@ -1,6 +1,6 @@
 import type { DownloadCompletedTs, DownloadIntentTs } from './typeshare/native-messaging'
 
-const STORAGE_KEY = 'download_intents'
+export const DOWNLOAD_INTENTS_KEY = 'download_intents'
 
 export type DownloadIntentStore = 'DMM' | 'DLsite'
 
@@ -60,8 +60,8 @@ function mutate<T>(fn: (map: DownloadIntentMap) => Promise<T>): Promise<T> {
 }
 
 export async function readAllDownloadIntents(): Promise<DownloadIntentMap> {
-  const result = await chrome.storage.local.get([STORAGE_KEY])
-  return (result[STORAGE_KEY] as DownloadIntentMap | undefined) ?? {}
+  const result = await chrome.storage.local.get([DOWNLOAD_INTENTS_KEY])
+  return (result[DOWNLOAD_INTENTS_KEY] as DownloadIntentMap | undefined) ?? {}
 }
 
 export async function getDownloadIntent(storeId: string): Promise<DownloadIntentEntry | null> {
@@ -83,7 +83,7 @@ export async function registerDownloadIntent(storeId: string, entry: DownloadInt
     if (map[storeId])
       throw new Error('この作品には未完了のダウンロードがあります。拡張機能から再試行してください')
     map[storeId] = { ...entry, completed: 0, items: [], attempts: 0 }
-    await chrome.storage.local.set({ [STORAGE_KEY]: map })
+    await chrome.storage.local.set({ [DOWNLOAD_INTENTS_KEY]: map })
   })
 }
 
@@ -91,7 +91,7 @@ export async function updateDownloadIntent(storeId: string, patch: Partial<Downl
   await mutate(async (map) => {
     if (map[storeId]) {
       map[storeId] = { ...map[storeId], ...patch } as DownloadIntentEntry
-      await chrome.storage.local.set({ [STORAGE_KEY]: map })
+      await chrome.storage.local.set({ [DOWNLOAD_INTENTS_KEY]: map })
     }
   })
 }
@@ -99,7 +99,7 @@ export async function updateDownloadIntent(storeId: string, patch: Partial<Downl
 export async function removeDownloadIntent(storeId: string): Promise<void> {
   await mutate(async (map) => {
     delete map[storeId]
-    await chrome.storage.local.set({ [STORAGE_KEY]: map })
+    await chrome.storage.local.set({ [DOWNLOAD_INTENTS_KEY]: map })
   })
 }
 
@@ -108,7 +108,7 @@ export async function discardFailedDownloadIntent(storeId: string): Promise<void
     if (!map[storeId]?.lastError)
       throw new Error('失敗した処理だけ解除できます')
     delete map[storeId]
-    await chrome.storage.local.set({ [STORAGE_KEY]: map })
+    await chrome.storage.local.set({ [DOWNLOAD_INTENTS_KEY]: map })
   })
 }
 
@@ -117,10 +117,21 @@ export async function incrementCompletedAndPushItem(storeId: string, item: Downl
     const current = map[storeId]
     if (!current)
       return null
-    const items = [...(current.items ?? []).filter(existing => existing.id !== item.id), item]
+    // 重複通知で分割ファイルの順序を変えない。再試行は最初と同じ並びで送る。
+    const index = current.items?.findIndex(existing => existing.id === item.id) ?? -1
+    const previous = current.items?.[index]
+    if (previous && previous.filename === item.filename && previous.url === item.url
+      && previous.mime === item.mime && previous.start_time === item.start_time && previous.end_time === item.end_time) {
+      return current
+    }
+    const items = current.items?.slice() ?? []
+    if (index < 0)
+      items.push(item)
+    else
+      items[index] = item
     const next: DownloadIntentEntry = { ...current, completed: items.length, items }
     map[storeId] = next
-    await chrome.storage.local.set({ [STORAGE_KEY]: map })
+    await chrome.storage.local.set({ [DOWNLOAD_INTENTS_KEY]: map })
     return next
   })
 }

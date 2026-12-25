@@ -1,6 +1,6 @@
-import type { DownloadIntentEntry } from '@launcherg/shared'
+import type { DownloadIntentEntry, DownloadIntentMap } from '@launcherg/shared'
 import type { ActivityJobTs, ExchangeActivityRequestTs, NativeResponseTs, StoreSyncTs } from '@launcherg/shared/typeshare/native-messaging'
-import { logger, readAllDownloadIntents } from '@launcherg/shared'
+import { DOWNLOAD_INTENTS_KEY, logger, readAllDownloadIntents } from '@launcherg/shared'
 
 const log = logger('background:activity')
 
@@ -94,12 +94,25 @@ export async function recordStoreSync(store: string, count: number, error = ''):
 }
 
 export async function collectActivity(clientId: string, acknowledgements: string[]): Promise<ExchangeActivityRequestTs> {
-  const entries = await readAllDownloadIntents()
-  const stored = await chrome.storage.local.get([HISTORY_KEY, SYNC_KEY])
+  const stored = await chrome.storage.local.get([DOWNLOAD_INTENTS_KEY, HISTORY_KEY, SYNC_KEY])
+  const entries = (stored[DOWNLOAD_INTENTS_KEY] ?? {}) as DownloadIntentMap
   const history = (stored[HISTORY_KEY] ?? []) as ActivityJobTs[]
+  const finished = new Set(history.map(job => job.id))
+  const byDownloadId = new Map<number, Promise<chrome.downloads.DownloadItem[]>>()
+  const lookup = (id: number) => {
+    let request = byDownloadId.get(id)
+    if (!request) {
+      request = chrome.downloads.search({ id })
+      byDownloadId.set(id, request)
+    }
+    return request
+  }
   const active = await Promise.all(Object.entries(entries).map(async ([storeId, entry]) => {
     const job = jobFromEntry(storeId, entry)
-    const downloads = (await Promise.all((entry.downloadIds ?? []).map(id => chrome.downloads.search({ id })))).flat()
+    // 完了が確定した履歴と処理待ちのデータが一時的に重なる間は再照会しない。
+    if (finished.has(job.id))
+      return
+    const downloads = (await Promise.all((entry.downloadIds ?? []).map(lookup))).flat()
     job.received_bytes = downloads.reduce((sum, d) => sum + Math.max(0, d.bytesReceived), 0)
     job.total_bytes = downloads.length >= entry.expected && downloads.every(d => d.totalBytes > 0) ? downloads.reduce((sum, d) => sum + d.totalBytes, 0) : 0
     if (entry.completed < entry.expected) {
@@ -113,8 +126,7 @@ export async function collectActivity(clientId: string, acknowledgements: string
     }
     return job
   }))
-  // Completed history wins during the short interval before an intent is removed.
-  const jobs = [...history, ...active.filter(j => !history.some(h => h.id === j.id))]
+  const jobs = [...history, ...active.filter((job): job is ActivityJobTs => job !== undefined)]
     .map(j => ({ ...j, id: `${clientId}:${j.id}` }))
   return { client_id: clientId, version: chrome.runtime.getManifest().version, jobs, syncs: (stored[SYNC_KEY] ?? []) as StoreSyncTs[], acknowledgements }
 }

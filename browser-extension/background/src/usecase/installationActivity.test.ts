@@ -64,9 +64,23 @@ it('実ダウンロード量を集約し完了直後の古い情報より完了�
   const active = await collectActivity('client', [])
   expect(active.jobs[0]).toMatchObject({ id: 'client:DLsite:RJ1:100', phase: 'downloading', received_bytes: 100, total_bytes: 200 })
   await recordInstallationReady('RJ1', { ...entry, completed: 2 })
+  vi.mocked(chrome.storage.local.get).mockClear()
+  vi.mocked(chrome.downloads.search).mockClear()
   const complete = await collectActivity('client', [])
+  expect(chrome.storage.local.get).toHaveBeenCalledTimes(1)
+  expect(chrome.storage.local.get).toHaveBeenCalledWith(['download_intents', 'installation_history', 'store_sync_results'])
+  expect(chrome.downloads.search).not.toHaveBeenCalled()
   expect(complete.jobs).toHaveLength(1)
   expect(complete.jobs[0].phase).toBe('ready')
+})
+
+it('同一ダウンロードの参照は定期通信ごとに一度だけ取得する', async () => {
+  storage.download_intents = { RJ1: entry, RJ2: { ...entry, downloadIds: [2, 3] } }
+  for (let i = 1; i <= 2; i++) {
+    const { jobs } = await collectActivity('client', [])
+    expect(chrome.downloads.search).toHaveBeenCalledTimes(i * 3)
+    expect(jobs.map(job => job.received_bytes)).toEqual([100, 100])
+  }
 })
 
 it.each([

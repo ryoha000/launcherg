@@ -52,25 +52,66 @@ function isDetailPage(storeId: string): boolean {
   }
 }
 
+function zipUrl(link: HTMLAnchorElement, storeId: string): string | null {
+  if (!(link.textContent || '').replace(/\s+/g, '').includes('ZIPダウンロード'))
+    return null
+  try {
+    const url = new URL(link.href, window.location.href)
+    if (url.origin === window.location.origin && /^\/api\/v\d+\/download$/.test(url.pathname)
+      && url.searchParams.get('workno') === storeId) {
+      return url.toString()
+    }
+  }
+  catch {}
+  return null
+}
+
 export function findZipDownloadUrl(storeId: string, root: Document | HTMLElement = document): string | null {
   for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-    if (!(link.textContent || '').replace(/\s+/g, '').includes('ZIPダウンロード'))
-      continue
-    try {
-      const url = new URL(link.href, window.location.href)
-      if (url.origin === window.location.origin && /^\/api\/v\d+\/download$/.test(url.pathname)
-        && url.searchParams.get('workno') === storeId) {
-        return url.toString()
-      }
-    }
-    catch {}
+    const url = zipUrl(link, storeId)
+    if (url)
+      return url
   }
   return null
 }
 
-async function waitForZipDownloadUrl(storeId: string): Promise<string> {
+// 追加された部分木、href の後付け、リンク内のテキスト変更だけを追う。
+// 同じタイミングで複数の候補が追加された場合も、ページ先頭の候補を優先する。
+function findChangedZipUrl(storeId: string, changes: MutationRecord[]): string | null {
+  let first: HTMLAnchorElement | undefined
+  let result: string | null = null
+  const check = (link: HTMLAnchorElement) => {
+    if (first && !(first.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_PRECEDING))
+      return
+    const url = zipUrl(link, storeId)
+    if (url) {
+      first = link
+      result = url
+    }
+  }
+  for (const { target, addedNodes } of changes) {
+    const parent = target instanceof Element ? target : target.parentElement
+    const link = parent?.closest<HTMLAnchorElement>('a[href]')
+    if (link?.isConnected)
+      check(link)
+    for (const node of addedNodes) {
+      if (!(node instanceof Element) || !node.isConnected)
+        continue
+      if (node instanceof HTMLAnchorElement && node.hasAttribute('href'))
+        check(node)
+      if (node.firstElementChild) {
+        for (const nested of node.querySelectorAll<HTMLAnchorElement>('a[href]'))
+          check(nested)
+      }
+    }
+  }
+  return result
+}
+
+export async function waitForZipDownloadUrl(storeId: string): Promise<string> {
   return await new Promise((resolve, reject) => {
-    const observer = new MutationObserver(() => check())
+    let base = document.baseURI
+    const observer = new MutationObserver(check)
     const timeout = setTimeout(() => {
       observer.disconnect()
       reject(new Error('DLsite: ZIPダウンロードリンクが見つかりませんでした。ログイン状態を確認してページを再読み込みしてください'))
@@ -79,19 +120,24 @@ async function waitForZipDownloadUrl(storeId: string): Promise<string> {
       observer.disconnect()
       clearTimeout(timeout)
     }
-    function check(): void {
+    function check(changes?: MutationRecord[]): void {
       if (!isDetailPage(storeId)) {
         cleanup()
         reject(new Error('DLsite: 作品ページが切り替わったためダウンロードを中止しました'))
         return
       }
-      const url = findZipDownloadUrl(storeId)
+      // base の変更は既存の相対リンクすべてに影響する。
+      const currentBase = document.baseURI
+      const url = changes && base === currentBase
+        ? findChangedZipUrl(storeId, changes)
+        : findZipDownloadUrl(storeId)
+      base = currentBase
       if (url) {
         cleanup()
         resolve(url)
       }
     }
-    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] })
+    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href'] })
     check()
   })
 }
