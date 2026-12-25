@@ -31,23 +31,35 @@ export type Cache<S extends string | number, U> = Record<
 >
 
 export function createLocalStorageCache<K extends string | number, T>(key: string, fetcher: (key: K) => Promise<T>, invalidateMilliseconds = 1000 * 60 * 60 * 24) {
-  const initialValue = {} as Cache<K, T>
-  const [cache, getCache] = createLocalStorageWritable(key, initialValue)
+  let cache: Cache<K, T> | undefined
+  const pending = new Map<K, Promise<T>>()
 
-  const getter = async (key: K): Promise<T> => {
-    const now = new Date().getTime()
-    const cached = getCache()[key]
-    if (cached && now < cached.createdAt + invalidateMilliseconds) {
-      return cached.value
+  return async (id: K) => {
+    // 詳細画面を開くまで、大きな作品情報や攻略一覧の読み込みを行わない。
+    if (!cache) {
+      const stored = localStorage.getItem(key)
+      cache = stored ? JSON.parse(stored) as Cache<K, T> : {} as Cache<K, T>
     }
-    const value = await fetcher(key)
-    cache.update((v) => {
-      v[key] = { value, createdAt: now }
-      return v
-    })
-    return value
+    const now = Date.now()
+    const cached = cache[id]
+    if (cached && now < cached.createdAt + invalidateMilliseconds)
+      return cached.value
+
+    const inFlight = pending.get(id)
+    if (inFlight)
+      return inFlight
+    const request = fetcher(id)
+    pending.set(id, request)
+    try {
+      const value = await request
+      cache[id] = { value, createdAt: now }
+      localStorage.setItem(key, JSON.stringify(cache))
+      return value
+    }
+    finally {
+      pending.delete(id)
+    }
   }
-  return getter
 }
 
 export function convertSpecialCharacters(str: string) {
