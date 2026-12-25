@@ -18,7 +18,7 @@
     onclose,
   }: Props = $props()
 
-  const formatNumber = (value: number) => new Intl.NumberFormat('ja-JP').format(value)
+  const formatNumber = new Intl.NumberFormat('ja-JP').format
 
   const exploreDescription = $derived.by(() => {
     if (progress.explore.status === 'idle') {

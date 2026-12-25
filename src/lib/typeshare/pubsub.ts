@@ -65,6 +65,7 @@ export interface ImageQueueItemPayload {
 export interface ImageQueueWorkerStatusPayload {
 	status: string;
 	totalCount?: number;
+	processedCount: number;
 }
 
 export interface ProgressLivePayload {
@@ -82,6 +83,11 @@ export interface ScanCandidateDiscoveredPayload {
 
 export interface ScanExploreFinishedPayload {
 	totalCandidates: number;
+}
+
+export interface ScanJudgeProgressPayload {
+	judgedCount: number;
+	recognizedCount: number;
 }
 
 export interface ScanLogPayload {
@@ -121,10 +127,12 @@ export type PubSubEvent =
 	| { type: "scanSummary", payload: ScanSummaryPayload }
 	| { type: "scanPhaseTiming", payload: ScanPhaseTimingPayload }
 	| { type: "scanEnrichResult", payload: EnrichResultPayload }
+	| { type: "scanJudgeProgress", payload: ScanJudgeProgressPayload }
 	| { type: "scanDedup", payload: DedupResultPayload }
 	| { type: "extension-connection-status", payload: ExtensionConnectionPayload }
 	| { type: "imageQueueWorkerStarted", payload: ImageQueueWorkerStatusPayload }
 	| { type: "imageQueueWorkerFinished", payload: ImageQueueWorkerStatusPayload }
+	| { type: "imageQueueProgress", payload: number }
 	| { type: "imageQueueItemStarted", payload: ImageQueueItemPayload }
 	| { type: "imageQueueItemSucceeded", payload: ImageQueueItemPayload }
 	| { type: "imageQueueItemFailed", payload: ImageQueueItemErrorPayload }

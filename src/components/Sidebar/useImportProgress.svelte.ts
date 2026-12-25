@@ -1,6 +1,4 @@
 import type {
-  ImageQueueItemErrorPayload,
-  ImageQueueItemPayload,
   ImageQueueWorkerStatusPayload,
   ScanCandidateDiscoveredPayload,
   ScanExploreFinishedPayload,
@@ -61,7 +59,6 @@ export function useImportProgress() {
   let timerId: ReturnType<typeof setInterval> | null = null
 
   const event = useEvent()
-  const resolvedRoots = new Set<string>()
 
   const syncElapsed = () => {
     if (progress.startedAt === null) {
@@ -94,7 +91,6 @@ export function useImportProgress() {
   }
 
   const beginScan = () => {
-    resolvedRoots.clear()
     resetProgress()
     progress.startedAt = Date.now()
     progress.explore.status = 'running'
@@ -134,68 +130,50 @@ export function useImportProgress() {
       return
     }
 
-    await event.startListen('scanCandidateDiscovered', (payload: ScanCandidateDiscoveredPayload) => {
-      progress.explore.status = 'running'
-      progress.explore.discoveredCandidates = payload.count
-      progress.explore.currentPath = payload.path
-    })
-
-    await event.startListen('scanExploreFinished', (payload: ScanExploreFinishedPayload) => {
-      progress.explore.status = 'done'
-      progress.explore.totalCandidates = payload.totalCandidates
-      progress.judge.totalCandidates = payload.totalCandidates
-      completeJudgeIfReady()
-    })
-
-    await event.startListen('scanEnrichResult', (payload) => {
-      const key = (payload.installationRoot ?? payload.path).replaceAll('/', '\\').toLowerCase()
-      if (payload.status === 'candidate' || payload.status === 'resolved' || payload.status === 'recognized')
-        progress.judge.judgedCount += 1
-      switch (payload.status) {
-        case 'resolved':
-          if (!resolvedRoots.has(key))
-            progress.judge.recognizedCount += 1
-          resolvedRoots.add(key)
-          break
-        case 'recognized':
-          break
-        default: break
-      }
-      completeJudgeIfReady()
-    })
-
-    await event.startListen('imageQueueWorkerStarted', (payload: ImageQueueWorkerStatusPayload) => {
-      progress.images.status = 'running'
-      if (payload.totalCount !== undefined && payload.totalCount !== null) {
-        progress.images.totalCount = payload.totalCount
-      }
-    })
-
-    await event.startListen('imageQueueItemSucceeded', (_payload: ImageQueueItemPayload) => {
-      progress.images.processedCount += 1
-      completeImagesIfReady()
-    })
-
-    await event.startListen('imageQueueItemFailed', (_payload: ImageQueueItemErrorPayload) => {
-      progress.images.processedCount += 1
-      completeImagesIfReady()
-    })
-
-    await event.startListen('imageQueueWorkerFinished', (payload: ImageQueueWorkerStatusPayload) => {
-      progress.images.status = 'done'
-      if (payload.totalCount !== undefined && payload.totalCount !== null) {
-        progress.images.totalCount = payload.totalCount
-      }
-    })
+    // 各イベントの登録は独立している。進捗表示の失敗で作品の取り込みまで止めない。
+    const registrations = await Promise.allSettled([
+      event.startListen('scanCandidateDiscovered', (payload: ScanCandidateDiscoveredPayload) => {
+        progress.explore.status = 'running'
+        progress.explore.discoveredCandidates = payload.count
+        progress.explore.currentPath = payload.path
+      }),
+      event.startListen('scanExploreFinished', (payload: ScanExploreFinishedPayload) => {
+        progress.explore.status = 'done'
+        progress.explore.discoveredCandidates = payload.totalCandidates
+        progress.explore.totalCandidates = payload.totalCandidates
+        progress.judge.totalCandidates = payload.totalCandidates
+        completeJudgeIfReady()
+      }),
+      event.startListen('scanJudgeProgress', (payload) => {
+        progress.judge.judgedCount = payload.judgedCount
+        progress.judge.recognizedCount = payload.recognizedCount
+        completeJudgeIfReady()
+      }),
+      event.startListen('imageQueueWorkerStarted', (payload: ImageQueueWorkerStatusPayload) => {
+        progress.images.status = 'running'
+        progress.images.processedCount = payload.processedCount
+        progress.images.totalCount = payload.totalCount ?? null
+      }),
+      event.startListen('imageQueueProgress', (processedCount) => {
+        progress.images.processedCount = processedCount
+        completeImagesIfReady()
+      }),
+      event.startListen('imageQueueWorkerFinished', (payload: ImageQueueWorkerStatusPayload) => {
+        progress.images.status = 'done'
+        progress.images.processedCount = payload.processedCount
+        progress.images.totalCount = payload.totalCount ?? progress.images.totalCount
+      }),
+    ])
+    for (const registration of registrations) {
+      if (registration.status === 'rejected')
+        console.warn('取り込みの進捗を購読できませんでした', registration.reason)
+    }
 
     isListening = true
   }
 
   const stopListening = () => {
-    if (!isListening) {
-      return
-    }
-
+    // 途中の購読で失敗したときにも、開始済みのリスナーを残さない。
     stopElapsedTimer()
     event.stopAll()
     isListening = false

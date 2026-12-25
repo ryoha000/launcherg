@@ -93,6 +93,14 @@ pub struct EnrichResultPayload {
 #[typeshare]
 #[derive(new, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ScanJudgeProgressPayload {
+    pub judged_count: i32,
+    pub recognized_count: i32,
+}
+
+#[typeshare]
+#[derive(new, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DedupResultPayload {
     pub removed_count: i32,
 }
@@ -115,6 +123,8 @@ pub struct ExtensionConnectionPayload {
 pub struct ImageQueueWorkerStatusPayload {
     pub status: String, // "started" | "finished"
     pub total_count: Option<i32>,
+    #[new(default)]
+    pub processed_count: i32,
 }
 
 #[typeshare]
@@ -271,6 +281,8 @@ pub enum PubSubEvent {
     ScanPhaseTiming(ScanPhaseTimingPayload),
     #[serde(rename = "scanEnrichResult")]
     ScanEnrichResult(EnrichResultPayload),
+    #[serde(rename = "scanJudgeProgress")]
+    ScanJudgeProgress(ScanJudgeProgressPayload),
     #[serde(rename = "scanDedup")]
     ScanDedup(DedupResultPayload),
     #[serde(rename = "extension-connection-status")]
@@ -279,6 +291,8 @@ pub enum PubSubEvent {
     ImageQueueWorkerStarted(ImageQueueWorkerStatusPayload),
     #[serde(rename = "imageQueueWorkerFinished")]
     ImageQueueWorkerFinished(ImageQueueWorkerStatusPayload),
+    #[serde(rename = "imageQueueProgress")]
+    ImageQueueProgress(i32),
     #[serde(rename = "imageQueueItemStarted")]
     ImageQueueItemStarted(ImageQueueItemPayload),
     #[serde(rename = "imageQueueItemSucceeded")]
@@ -309,10 +323,12 @@ impl PubSubEvent {
             PubSubEvent::ScanSummary(..) => "scanSummary",
             PubSubEvent::ScanPhaseTiming(..) => "scanPhaseTiming",
             PubSubEvent::ScanEnrichResult(..) => "scanEnrichResult",
+            PubSubEvent::ScanJudgeProgress(..) => "scanJudgeProgress",
             PubSubEvent::ScanDedup(..) => "scanDedup",
             PubSubEvent::ExtensionConnectionStatus(..) => "extension-connection-status",
             PubSubEvent::ImageQueueWorkerStarted(..) => "imageQueueWorkerStarted",
             PubSubEvent::ImageQueueWorkerFinished(..) => "imageQueueWorkerFinished",
+            PubSubEvent::ImageQueueProgress(..) => "imageQueueProgress",
             PubSubEvent::ImageQueueItemStarted(..) => "imageQueueItemStarted",
             PubSubEvent::ImageQueueItemSucceeded(..) => "imageQueueItemSucceeded",
             PubSubEvent::ImageQueueItemFailed(..) => "imageQueueItemFailed",
