@@ -3,6 +3,7 @@ src-tauri/infrastructure/src/migrations/V6__remove_remote_share_settings.sql tex
 src-tauri/infrastructure/src/migrations/V13__image_queue_lookup.sql text eol=lf
 src-tauri/infrastructure/src/migrations/V14__remove_redundant_work_indexes.sql text eol=lf
 src-tauri/infrastructure/src/migrations/V15__host_log_filters.sql text eol=lf
+src-tauri/infrastructure/src/migrations/V16__thumbnail_filename.sql text eol=lf
 
 # Tauri writes this manifest with LF during local builds.
 src-tauri/Cargo.toml text eol=lf

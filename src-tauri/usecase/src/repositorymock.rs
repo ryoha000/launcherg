@@ -454,6 +454,22 @@ impl domain::repository::explored_cache::ExploredCacheRepository for TestReposit
 
 #[cfg(test)]
 impl domain::repository::save_image_queue::ImageSaveQueueRepository for TestRepositories {
+    async fn ensure_catalog_thumbnails(
+        &mut self,
+        images: Vec<(String, String)>,
+    ) -> anyhow::Result<()> {
+        self.image_queue
+            .lock()
+            .await
+            .ensure_catalog_thumbnails(images)
+            .await
+    }
+    async fn enqueue_batch(
+        &mut self,
+        jobs: Vec<domain::save_image_queue::NewImageSave>,
+    ) -> anyhow::Result<()> {
+        self.image_queue.lock().await.enqueue_batch(jobs).await
+    }
     async fn enqueue(
         &mut self,
         image_url: &str,
@@ -483,6 +499,12 @@ impl domain::repository::save_image_queue::ImageSaveQueueRepository for TestRepo
     }
     async fn count(&mut self, unfinished: bool) -> anyhow::Result<i64> {
         self.image_queue.lock().await.count(unfinished).await
+    }
+    async fn mark_results(
+        &mut self,
+        rows: &[(domain::save_image_queue::ImageSaveQueueRow, Option<String>)],
+    ) -> anyhow::Result<()> {
+        self.image_queue.lock().await.mark_results(rows).await
     }
     async fn mark_finished(
         &mut self,

@@ -408,6 +408,22 @@ impl crate::repository::explored_cache::ExploredCacheRepository for TestReposito
 }
 
 impl crate::repository::save_image_queue::ImageSaveQueueRepository for TestRepositories {
+    async fn ensure_catalog_thumbnails(
+        &mut self,
+        images: Vec<(String, String)>,
+    ) -> anyhow::Result<()> {
+        self.image_queue
+            .lock()
+            .await
+            .ensure_catalog_thumbnails(images)
+            .await
+    }
+    async fn enqueue_batch(
+        &mut self,
+        jobs: Vec<crate::save_image_queue::NewImageSave>,
+    ) -> anyhow::Result<()> {
+        self.image_queue.lock().await.enqueue_batch(jobs).await
+    }
     async fn enqueue(
         &mut self,
         image_url: &str,
@@ -437,6 +453,19 @@ impl crate::repository::save_image_queue::ImageSaveQueueRepository for TestRepos
     }
     async fn count(&mut self, unfinished: bool) -> anyhow::Result<i64> {
         self.image_queue.lock().await.count(unfinished).await
+    }
+    async fn mark_results(
+        &mut self,
+        rows: &[(crate::save_image_queue::ImageSaveQueueRow, Option<String>)],
+    ) -> anyhow::Result<()> {
+        // ワーカーのバッチ境界は完了時刻次第なので、モックでは個々の成否を検証する。
+        for (item, error) in rows {
+            match error {
+                Some(message) => self.mark_failed(item.id.clone(), message).await?,
+                None => self.mark_finished(item.id.clone()).await?,
+            }
+        }
+        Ok(())
     }
     async fn mark_finished(
         &mut self,

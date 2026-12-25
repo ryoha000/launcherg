@@ -16,6 +16,14 @@ pub enum ImagePreprocess {
 }
 
 #[derive(Debug, Clone)]
+pub struct NewImageSave {
+    pub src: String,
+    pub src_type: ImageSrcType,
+    pub dst_path: String,
+    pub preprocess: ImagePreprocess,
+}
+
+#[derive(Debug, Clone)]
 pub struct ImageSaveQueueRow {
     pub id: Id<ImageSaveQueueRow>,
     pub src: String,
