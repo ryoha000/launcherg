@@ -1,4 +1,5 @@
 pub mod app_signal_router;
+mod file_lock;
 pub mod heuristic_duplicate_resolver;
 pub mod heuristic_metadata_extractor;
 pub mod icon;

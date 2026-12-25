@@ -64,7 +64,7 @@ impl ImageSaveQueueRepository for RepositoryImpl<domain::save_image_queue::Image
         limit: i64,
     ) -> anyhow::Result<Vec<ImageSaveQueueRow>> {
         let (condition, order) = if unfinished {
-            ("finished_at IS NULL", "created_at ASC")
+            ("finished_at IS NULL", "created_at ASC, id ASC")
         } else {
             ("finished_at IS NOT NULL", "finished_at DESC")
         };

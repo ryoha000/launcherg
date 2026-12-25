@@ -149,7 +149,7 @@ impl SqliteRepositories {
             work_lnk: RepositoryImpl::new(executor.clone()),
             work_like: RepositoryImpl::new(executor.clone()),
             work_link_pending_exe: RepositoryImpl::new(executor.clone()),
-            erogamescape: RepositoryImpl::new(executor.clone()),
+            erogamescape: RepositoryImpl::new(executor),
         }
     }
 }

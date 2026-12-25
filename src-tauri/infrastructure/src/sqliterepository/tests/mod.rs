@@ -21,6 +21,7 @@ mod redundant_dmm_pack_migration_test;
 mod registration_repair_test;
 mod save_image_queue_test;
 mod shared_catalog_migration_test;
+mod work_index_migration_test;
 mod work_lnk_test;
 mod work_parent_packs_test;
 mod works;

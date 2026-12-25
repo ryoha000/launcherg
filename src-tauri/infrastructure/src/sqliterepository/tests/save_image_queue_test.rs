@@ -3,6 +3,52 @@ use domain::repository::{save_image_queue::ImageSaveQueueRepository, Repositorie
 use domain::save_image_queue::{ImagePreprocess, ImageSrcType};
 
 #[tokio::test]
+async fn migrate_v13_処理待ちと成功失敗の履歴を保ち作成時刻とidの順で取り出せる() {
+    let db = TestDatabase::new_with_target(refinery::Target::Version(12))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO save_image_queue(id,src,src_type,dst_path,preprocess,created_at,finished_at,last_error) VALUES
+        (1,'a',1,'file',2,'2025-01-02',NULL,NULL),
+        (2,'b',1,'file',2,'2025-01-01',NULL,NULL),
+        (3,'c',1,'file',2,'2025-01-01',NULL,NULL),
+        (4,'d',1,'file',2,'2025-01-01','2025-01-03',NULL),
+        (5,'e',1,'file',2,'2025-01-01','2025-01-04','failed')"
+    ).execute(&db.pool).await.unwrap();
+    let mut config = refinery::config::Config::new(refinery::config::ConfigDbType::Sqlite)
+        .set_db_path(db._temp_file.path().to_str().unwrap());
+    super::embedded::migrations::runner()
+        .run(&mut config)
+        .unwrap();
+
+    let mut queue = db.sqlite_repository().image_queue();
+    let pending = queue.list(true, 50).await.unwrap();
+    assert_eq!(
+        pending.iter().map(|row| row.id.value).collect::<Vec<_>>(),
+        [2, 3, 1]
+    );
+    let history = queue.list(false, 50).await.unwrap();
+    assert_eq!(
+        history.iter().map(|row| row.id.value).collect::<Vec<_>>(),
+        [5, 4]
+    );
+    assert_eq!(history[0].last_error.as_deref(), Some("failed"));
+    assert!(history[1].last_error.is_none());
+    let indexes: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE tbl_name='save_image_queue' AND type='index'",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    for name in [
+        "idx_save_image_queue_status_order",
+        "idx_save_image_queue_pending_dst",
+    ] {
+        assert!(indexes.iter().any(|index| index == name));
+    }
+}
+
+#[tokio::test]
 async fn save_image_queue_normal_flows() {
     let test_db = TestDatabase::new().await.unwrap();
     let repo = test_db.sqlite_repository();

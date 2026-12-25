@@ -47,30 +47,28 @@ impl Db {
         // checks history before its transaction, so SQLite's busy timeout alone
         // cannot prevent the same schema migration from being applied twice.
         let lock_path = Path::new(&db_filename).with_extension("migration.lock");
-        let _migration_lock =
-            tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
-                let lock = std::fs::OpenOptions::new()
-                    .create(true)
-                    .read(true)
-                    .write(true)
-                    .open(lock_path)?;
-                fs2::FileExt::lock_exclusive(&lock)?;
-                Ok(lock)
-            })
+        let _migration_lock = crate::file_lock::lock_exclusive(lock_path)
             .await
-            .expect("database initialization lock task failed")
             .expect("database initialization lock failed");
         let pool = SqlitePoolOptions::new()
-            .max_connections(256)
+            // SQLite は接続ごとにワーカースレッドとページキャッシュを持つ。
+            // 一覧の結合時に同じページを何度も読み直さず、接続数で総使用量を抑える。
+            .max_connections(8)
             .connect_with(
                 SqliteConnectOptions::from_str(&format!("sqlite://{}?mode=rwc", db_filename))
                     .unwrap()
                     .foreign_keys(true)
+                    // 大きな一覧では DB スレッドが行の受け渡しで停止する回数を減らす。
+                    .row_buffer_size(256)
+                    .pragma("cache_size", "-8192")
+                    // 大きな一覧の読み取りは OS のファイルキャッシュを共用する。
+                    // mmap_size はマッピングの上限で、接続時に全領域を確保するものではない。
+                    .pragma("mmap_size", "134217728")
                     .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
                     .busy_timeout(std::time::Duration::from_millis(5000)),
             )
             .await
-            .map_err(|err| format!("{}\nfile: {}", err.to_string(), db_filename))
+            .map_err(|err| format!("{err}\nfile: {db_filename}"))
             .unwrap();
 
         // A new database has no history table until Refinery creates it.
