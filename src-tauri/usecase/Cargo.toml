@@ -25,6 +25,7 @@ tauri = { workspace = true }
 tokio-stream = "0.1"
 base64 = { workspace = true }
 image = { workspace = true }
+webp = { workspace = true }
 tempfile = { workspace = true }
 zip = { workspace = true }
 winreg = { workspace = true }

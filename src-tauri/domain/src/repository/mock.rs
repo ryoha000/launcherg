@@ -201,6 +201,23 @@ impl crate::repository::works::WorkRepository for TestRepositories {
         self.work.lock().await.delete(id).await
     }
 
+    async fn list_catalog_thumbnail_sources(&mut self) -> anyhow::Result<Vec<(String, String)>> {
+        self.work
+            .lock()
+            .await
+            .list_catalog_thumbnail_sources()
+            .await
+    }
+    async fn fill_missing_thumbnail_sizes(
+        &mut self,
+        sizes: Vec<(String, i32, i32)>,
+    ) -> anyhow::Result<usize> {
+        self.work
+            .lock()
+            .await
+            .fill_missing_thumbnail_sizes(sizes)
+            .await
+    }
     async fn list_work_ids_missing_thumbnail_size(
         &mut self,
     ) -> anyhow::Result<Vec<crate::StrId<crate::works::Work>>> {

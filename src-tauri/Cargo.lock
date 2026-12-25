@@ -7384,6 +7384,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "walkdir",
+ "webp",
  "winreg 0.52.0",
  "zip",
 ]

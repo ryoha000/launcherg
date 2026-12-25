@@ -134,18 +134,17 @@ pub trait SavePathResolver {
         let mut dir = std::env::temp_dir();
         dir.push("launcherg-temp");
         std::fs::create_dir_all(&dir).ok();
-        let name = format!("{}.{}", uuid::Uuid::new_v4().to_string(), extension);
-        PathBuf::from(dir).join(name).to_string_lossy().to_string()
+        let name = format!("{}.{}", uuid::Uuid::new_v4(), extension);
+        dir.join(name).to_string_lossy().into_owned()
     }
 
     fn tmp_unique_path(&self) -> String {
         let mut dir = std::env::temp_dir();
         dir.push("launcherg-temp");
         std::fs::create_dir_all(&dir).ok();
-        PathBuf::from(dir)
-            .join(uuid::Uuid::new_v4().to_string())
+        dir.join(uuid::Uuid::new_v4().to_string())
             .to_string_lossy()
-            .to_string()
+            .into_owned()
     }
 
     // 互換: 旧APIは新APIで代替（将来削除予定）
@@ -170,7 +169,7 @@ pub trait SavePathResolver {
             .ok()
             .and_then(|u| {
                 u.path_segments()
-                    .and_then(|s| s.last())
+                    .and_then(|mut s| s.next_back())
                     .map(|s| s.to_string())
             })
             .unwrap_or_else(|| "image".to_string())

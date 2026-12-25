@@ -438,6 +438,47 @@ impl WorkRepository for RepositoryImpl<Work> {
             .await
     }
 
+    async fn list_catalog_thumbnail_sources(&mut self) -> anyhow::Result<Vec<(String, String)>> {
+        self.executor
+            .with_conn(|conn| {
+                Box::pin(async move {
+                    Ok(query_as(
+                        "SELECT m.work_id, c.thumbnail_url
+                 FROM work_erogamescape_map m
+                 JOIN all_game_caches c ON c.id = m.erogamescape_id
+                 WHERE c.thumbnail_url <> '' ORDER BY m.work_id",
+                    )
+                    .fetch_all(conn)
+                    .await?)
+                })
+            })
+            .await
+    }
+
+    async fn fill_missing_thumbnail_sizes(
+        &mut self,
+        sizes: Vec<(String, i32, i32)>,
+    ) -> anyhow::Result<usize> {
+        if sizes.is_empty() {
+            return Ok(0);
+        }
+        self.executor.with_conn(|conn| Box::pin(async move {
+            // 読み取り中に削除された作品は除外し、新しく取得済みのサイズは上書きしない。
+            let result = sqlx::query(
+                "INSERT INTO work_thumbnails(work_id, thumbnail_width, thumbnail_height)
+                 SELECT w.id, json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]')
+                 FROM json_each(?) j JOIN works w ON w.id = json_extract(j.value, '$[0]')
+                 WHERE true
+                 ON CONFLICT(work_id) DO UPDATE SET
+                    thumbnail_width = excluded.thumbnail_width,
+                    thumbnail_height = excluded.thumbnail_height,
+                    updated_at = CURRENT_TIMESTAMP
+                 WHERE work_thumbnails.thumbnail_width IS NULL OR work_thumbnails.thumbnail_height IS NULL"
+            ).bind(serde_json::to_string(&sizes)?).execute(conn).await?;
+            Ok(result.rows_affected() as usize)
+        })).await
+    }
+
     async fn list_work_ids_missing_thumbnail_size(&mut self) -> anyhow::Result<Vec<StrId<Work>>> {
         let rows: Vec<(String,)> = self
             .executor

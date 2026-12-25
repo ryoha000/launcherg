@@ -12,6 +12,66 @@ use domain::repository::{
 use domain::works::{NewDlsiteWork, NewDmmWork, NewWork, NewWorkLike};
 
 #[tokio::test]
+async fn list_catalog_thumbnail_sources_同じ作品情報の複数登録を保持して画像なしを省く() {
+    let db = TestDatabase::new().await.unwrap();
+    for statement in [
+        "INSERT INTO works(id, title) VALUES ('a','A'), ('b','B'), ('c','C'), ('d','D'), ('e','E')",
+        "INSERT INTO work_erogamescape_map(work_id, erogamescape_id) VALUES ('a',1), ('b',1), ('c',2), ('d',3)",
+        "INSERT INTO all_game_caches(id, gamename, thumbnail_url) VALUES (1,'A','url'), (2,'C','')",
+    ] {
+        sqlx::query(statement).execute(&db.pool).await.unwrap();
+    }
+    let rows = db
+        .sqlite_repository()
+        .work()
+        .list_catalog_thumbnail_sources()
+        .await
+        .unwrap();
+    assert_eq!(
+        rows,
+        [("a".into(), "url".into()), ("b".into(), "url".into())]
+    );
+}
+
+#[tokio::test]
+async fn fill_missing_thumbnail_sizes_削除済みと取得済みを除外して不足分だけ更新する() {
+    let db = TestDatabase::new().await.unwrap();
+    sqlx::query("INSERT INTO works(id,title) VALUES ('a','A'), ('b','B'), ('c','C')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO work_thumbnails(work_id,thumbnail_width,thumbnail_height) VALUES ('b',100,NULL), ('c',100,110)").execute(&db.pool).await.unwrap();
+    let mut work = db.sqlite_repository().work();
+    let cases = [
+        (Vec::new(), 0),
+        (vec!["a", "b", "c", "deleted"], 2),
+        (vec!["a", "b", "c"], 0),
+    ];
+    for (ids, expected) in cases {
+        let sizes = ids
+            .into_iter()
+            .map(|id| (id.to_string(), 400, 300))
+            .collect();
+        let actual = work.fill_missing_thumbnail_sizes(sizes).await.unwrap();
+        assert_eq!(actual, expected);
+    }
+    let rows: Vec<(String, i32, i32)> = sqlx::query_as(
+        "SELECT work_id,thumbnail_width,thumbnail_height FROM work_thumbnails ORDER BY work_id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("a".into(), 400, 300),
+            ("b".into(), 400, 300),
+            ("c".into(), 100, 110)
+        ]
+    );
+}
+
+#[tokio::test]
 async fn set_hidden_再同期後も状態を保持し変更分だけを元に戻せる() {
     struct Case {
         targets: Vec<usize>,

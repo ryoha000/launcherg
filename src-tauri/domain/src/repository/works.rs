@@ -57,6 +57,12 @@ pub trait WorkRepository {
         work_id: StrId<Work>,
         erogamescape_id: i32,
     ) -> Result<()>;
+    /// 作品IDとカタログの画像URLのみを返す。カタログが共通でも保存先は作品ごとに異なる。
+    async fn list_catalog_thumbnail_sources(&mut self) -> Result<Vec<(String, String)>>;
+    async fn fill_missing_thumbnail_sizes(
+        &mut self,
+        sizes: Vec<(String, i32, i32)>,
+    ) -> Result<usize>;
     async fn list_work_ids_missing_thumbnail_size(&mut self) -> Result<Vec<StrId<Work>>>;
     async fn upsert_work_thumbnail_size(
         &mut self,

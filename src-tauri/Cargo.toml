@@ -41,6 +41,7 @@ reqwest = { version = "0.11", features = [
 zip = "0.6"
 futures = "0.3"
 image = "0.24.6"
+webp = { version = "0.3", default-features = false }
 base64 = "0.21.2"
 dirs = "5.0.1"
 fast_image_resize = "3.0.4"
