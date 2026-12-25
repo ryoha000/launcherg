@@ -1,7 +1,6 @@
 use std::io::prelude::*;
 use std::sync::Arc;
 
-use base64::{engine::general_purpose, Engine as _};
 use derive_new::new;
 use domain::service::save_path_resolver::SavePathResolver;
 use domain::works::Work;
@@ -15,16 +14,22 @@ pub struct FileUseCase {
 }
 
 impl FileUseCase {
-    pub fn get_new_upload_image_path(&self, id: i32) -> anyhow::Result<String> {
-        // resolver.memos_dir() 配下に UUID.png を生成
-        Ok(self.resolver.memo_image_new_png_path(&id.to_string()))
+    pub fn get_new_upload_image_path(&self, id: &str) -> anyhow::Result<String> {
+        // 既存の数値IDとUUIDをディレクトリ名として扱い、パスの指定は受け付けない。
+        anyhow::ensure!(
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            "invalid work id"
+        );
+        Ok(self.resolver.memo_image_new_png_path(id))
     }
-    pub async fn upload_image(&self, id: i32, base64_image: String) -> anyhow::Result<String> {
-        let path = self.get_new_upload_image_path(id)?;
-        let decoded_data = general_purpose::STANDARD_NO_PAD.decode(base64_image)?;
 
-        let mut file = std::fs::File::create(&path)?;
-        file.write_all(&decoded_data)?;
+    pub async fn upload_image(&self, id: &str, png: &[u8]) -> anyhow::Result<String> {
+        anyhow::ensure!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "expected PNG data");
+        let path = self.get_new_upload_image_path(id)?;
+        tokio::fs::write(&path, png).await?;
         Ok(path)
     }
 

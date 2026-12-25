@@ -1,14 +1,5 @@
 import type { AllGameCacheOne } from '@/lib/types'
-import { invoke as invokeCore } from '@tauri-apps/api/core'
-
-async function invoke<T>(command: Parameters<typeof invokeCore>[0], args?: Parameters<typeof invokeCore>[1]) {
-  // eslint-disable-next-line no-console
-  console.log('invoke', command, args)
-  const response = await invokeCore<T>(command, args)
-  // eslint-disable-next-line no-console
-  console.log('response', command, response)
-  return response
-}
+import { invoke } from '@tauri-apps/api/core'
 
 export async function commandCreateElementsInPc(exploreDirPaths: string[], useCache: boolean) {
   return await invoke<string[]>('create_elements_in_pc', {
@@ -31,11 +22,8 @@ export async function commandGetNearestKeyAndDistance(key: string, calculateDist
   })
 }
 
-export async function commandUploadImage(id: number, base64Image: string) {
-  return await invoke<string>('upload_image', {
-    id,
-    base64Image,
-  })
+export function commandUploadImage(id: string, png: ArrayBuffer) {
+  return invoke<string>('upload_image', png, { headers: { 'x-work-id': id } })
 }
 
 export type WorkPathInput
@@ -154,7 +142,7 @@ export async function commandGetGameCacheById(id: number) {
   })
 }
 
-export async function commandSaveScreenshotByPid(workId: number, processId: number) {
+export async function commandSaveScreenshotByPid(workId: string, processId: number) {
   return await invoke<string>('save_screenshot_by_pid', {
     workId,
     processId,

@@ -1,8 +1,8 @@
 <script lang='ts'>
+  import type EasyMDE from 'easymde'
   import { convertFileSrc } from '@tauri-apps/api/core'
   import { readImage } from '@tauri-apps/plugin-clipboard-manager'
   import { open } from '@tauri-apps/plugin-dialog'
-  import EasyMDE from 'easymde'
   import {
     commandSaveScreenshotByPid,
     commandUploadImage,
@@ -11,27 +11,18 @@
   import { startProcessMap } from '@/store/startProcessMap'
 
   const { route }: { route?: { result: { path: { params: { id?: string } } } } } = $props()
-  const id = $derived(Number(route?.result?.path?.params?.id || ''))
+  const id = $derived(route?.result?.path?.params?.id ?? '')
 
-  let height: number = $state(0)
+  const editor = Promise.all([import('easymde'), import('easymde/dist/easymde.min.css')])
 
-  const mde = (node: HTMLElement) => {
+  const mde = (node: HTMLTextAreaElement, Editor: typeof EasyMDE) => {
     const insertImage = (easyMDE: EasyMDE, imagePath: string) => {
-      const cursor = easyMDE.codemirror.getCursor()
-      const prev = easyMDE.value()
-      const lines = prev.split('\n')
-      const newLines: string[] = []
-      for (let i = 0; i < lines.length; i++) {
-        newLines.push(lines[i])
-        if (i === cursor.line) {
-          newLines.push(`![](${imagePath})`)
-          newLines.push('')
-        }
-      }
-      easyMDE.codemirror.setValue(newLines.join('\n'))
-      easyMDE.codemirror.setCursor({ line: cursor.line + 2, ch: 0 })
+      const cm = easyMDE.codemirror
+      const { line } = cm.getCursor()
+      cm.replaceRange(`\n![](${imagePath})\n`, { line, ch: cm.getLine(line).length })
+      cm.setCursor({ line: line + 2, ch: 0 })
     }
-    const easyMDE = new EasyMDE({
+    const easyMDE = new Editor({
       element: node,
       spellChecker: false,
       sideBySideFullscreen: false,
@@ -94,43 +85,64 @@
       ],
       imagesPreviewHandler: imagePath => convertFileSrc(imagePath),
     })
-    const onPaste = async () => {
-      try {
-        const image = await readImage()
-        const rgba = await image.rgba()
-        const size = await image.size()
+    const clipboardPng = async (event: ClipboardEvent) => {
+      // ブラウザが貼り付け時に提供するPNGはそのまま使う。
+      const png = Array.from(event.clipboardData?.files ?? []).find(file => file.type === 'image/png')
+      if (png)
+        return png.arrayBuffer()
+      if (event.clipboardData?.types.includes('text/plain'))
+        return undefined
 
+      // WebView からファイルが渡されない場合だけネイティブのクリップボードを使う。
+      const image = await readImage()
+      try {
+        const [rgba, size] = await Promise.all([image.rgba(), image.size()])
         const canvas = document.createElement('canvas')
         canvas.width = size.width
         canvas.height = size.height
         const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          return
+        if (!ctx)
+          return undefined
+        const pixels = new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength)
+        ctx.putImageData(new ImageData(pixels, size.width, size.height), 0, 0)
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+        return blob?.arrayBuffer()
+      }
+      finally {
+        await image.close()
+      }
+    }
+    const onPaste = async (event: ClipboardEvent) => {
+      const workId = id
+      try {
+        const png = await clipboardPng(event)
+        if (png && node.isConnected) {
+          const path = await commandUploadImage(workId, png)
+          if (node.isConnected)
+            insertImage(easyMDE, path)
         }
-        const imageData = new ImageData(
-          new Uint8ClampedArray(rgba),
-          size.width,
-          size.height,
-        )
-        ctx.putImageData(imageData, 0, 0)
-        const base64Image = canvas.toDataURL('image/png').split(',')[1]
-
-        const imagePath = await commandUploadImage(id, base64Image)
-        insertImage(easyMDE, imagePath)
       }
       catch {}
     }
-    const ele = document.querySelector('.EasyMDEContainer')
+    const ele = easyMDE.codemirror.getWrapperElement().closest<HTMLElement>('.EasyMDEContainer')
     ele?.addEventListener('paste', onPaste)
 
     return {
       destroy: () => {
         ele?.removeEventListener('paste', onPaste)
+        easyMDE.cleanup()
+        easyMDE.toTextArea()
       },
     }
   }
 </script>
 
-<div class='h-full min-w-0 w-full' bind:clientHeight={height}>
-  <textarea id='mde' use:mde></textarea>
+<div class='h-full min-w-0 w-full'>
+  {#await editor then [module]}
+    {#key id}
+      <textarea id='mde' use:mde={module.default}></textarea>
+    {/key}
+  {:catch}
+    <p role='alert'>メモのエディターを読み込めませんでした。</p>
+  {/await}
 </div>

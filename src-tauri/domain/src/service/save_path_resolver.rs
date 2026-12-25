@@ -101,7 +101,7 @@ pub trait SavePathResolver {
     // Generate new memo image path like game-memos/{id}/{UUID}.png (directory ensured)
     fn memo_image_new_png_path(&self, id: &str) -> String {
         let dir = PathBuf::from(self.memo_image_dir(id));
-        dir.join(format!("{}.png", uuid::Uuid::new_v4().to_string()))
+        dir.join(format!("{}.png", uuid::Uuid::new_v4()))
             .to_string_lossy()
             .to_string()
     }
