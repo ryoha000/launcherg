@@ -1,5 +1,6 @@
 <script lang='ts'>
   import type { InstallationJob } from '@/lib/command'
+  import type { SidebarWorkItem } from '@/store/sidebarWorks'
   import { goto } from '@mateothegreat/svelte5-router'
   import { get } from 'svelte/store'
   import InstallationStatus from '@/components/InstallationStatus.svelte'
@@ -27,8 +28,20 @@
   } satisfies Record<InstallationJob['phase'], string>
   const lastPhases = new Map<string, InstallationJob['phase']>()
   let hasSnapshot = false
+  // パネルを表示するか状態が変化した時だけ構築し、ジョブごとの全作品走査を避ける。
+  const worksByStore = $derived.by(() => {
+    const DMM = new Map<string, SidebarWorkItem>()
+    const DLsite = new Map<string, SidebarWorkItem>()
+    for (const work of $sidebarWorks) {
+      if (work.dmm && !DMM.has(work.dmm.storeId))
+        DMM.set(work.dmm.storeId, work)
+      if (work.dlsite && !DLsite.has(work.dlsite.storeId))
+        DLsite.set(work.dlsite.storeId, work)
+    }
+    return { DMM, DLsite }
+  })
   function workFor(job: InstallationJob) {
-    return $sidebarWorks.find(w => job.store === 'DMM' ? w.dmm?.storeId === job.storeId : w.dlsite?.storeId === job.storeId)
+    return worksByStore[job.store].get(job.storeId)
   }
   function openWork(job: InstallationJob) {
     const work = workFor(job)
@@ -38,9 +51,17 @@
     void goto(`${buildPath(ROUTE_REGISTRY.find(r => r.kind === 'works')!, work.id)}?${new URLSearchParams({ gamename: work.title })}`)
   }
   $effect(() => {
-    const matched = $waitingInstallations.filter(w => jobs.some(j => j.store === w.store && j.storeId === w.storeId && j.updatedAt >= w.requestedAt - 2000))
-    if (matched.length)
-      waitingInstallations.update(items => items.filter(i => !matched.includes(i)))
+    if (!$waitingInstallations.length)
+      return
+    const latest = new Map<string, number>()
+    for (const job of jobs) {
+      const key = `${job.store}:${job.storeId}`
+      latest.set(key, Math.max(latest.get(key) ?? -Infinity, job.updatedAt))
+    }
+    const pending = $waitingInstallations.filter(w =>
+      (latest.get(`${w.store}:${w.storeId}`) ?? -Infinity) < w.requestedAt - 2000)
+    if (pending.length !== $waitingInstallations.length)
+      waitingInstallations.set(pending)
   })
   $effect(() => {
     if (!$activity.data)
@@ -54,7 +75,7 @@
         const notify = job.phase === 'failed' ? showErrorToast : showInfoToast
         notify(`「${workFor(job)?.title ?? job.storeId}」${phaseMessages[job.phase]}`)
       }
-      if (job.phase === 'ready')
+      if (hasSnapshot && job.phase === 'ready')
         refreshWorks = true
     }
     hasSnapshot = true
