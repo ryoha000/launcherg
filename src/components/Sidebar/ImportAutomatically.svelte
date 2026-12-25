@@ -1,5 +1,5 @@
 <script lang='ts'>
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy } from 'svelte'
   import { preventDefault } from 'svelte/legacy'
   import { fade } from 'svelte/transition'
   import ScanProgressDialog from '@/components/Sidebar/ScanProgressDialog.svelte'
@@ -57,19 +57,27 @@
   const handleConfirm = async () => {
     beginScan()
     try {
-      const success = await executeImport(getPaths().map(v => v.path))
+      const success = await executeImport(getPaths().map(v => v.path), startListening)
       if (success) {
         closeDialog()
       }
     }
     finally {
       finishScan()
+      stopListening()
     }
   }
 
-  onMount(async () => {
-    await loadDefaultPaths()
-    await startListening()
+  // この画面を使うまで既定フォルダーを取得しない。再度開いても削除済みの行は戻さない。
+  let requestedDefaults = false
+  $effect(() => {
+    if (isOpen && !requestedDefaults) {
+      requestedDefaults = true
+      void loadDefaultPaths().catch((error) => {
+        requestedDefaults = false
+        console.error('既定の取り込みフォルダーを取得できませんでした', error)
+      })
+    }
   })
 
   onDestroy(stopListening)

@@ -1,4 +1,3 @@
-use chrono::Utc;
 use std::sync::Arc;
 use tauri::State;
 
@@ -6,10 +5,6 @@ use crate::interface::error::CommandError;
 use crate::interface::models::all_game_cache::AllGameCacheOne;
 use crate::interface::models::work_path_input::WorkPathInput;
 use crate::interface::module::{Modules, ModulesExt};
-use domain::pubsub::event::{
-    AppSignalEventPayload, AppSignalPayload, AppSignalSourcePayload, PubSubEvent,
-};
-use domain::pubsub::PubSubService;
 use domain::service::image_queue_drain::ImageQueueDrainService;
 use domain::service::work_registration::RegisterWorkPath;
 
@@ -34,16 +29,6 @@ pub async fn backfill_thumbnail_sizes(
         .work_thumbnail_use_case()
         .backfill_thumbnail_sizes()
         .await?;
-    if updated > 0 {
-        let payload = AppSignalPayload {
-            source: AppSignalSourcePayload::NativeMessagingHost,
-            event: AppSignalEventPayload::RefetchWorks,
-            issued_at: Utc::now(),
-        };
-        modules
-            .pubsub()
-            .notify(PubSubEvent::AppSignalRefetchWorks(payload))?;
-    }
     Ok(updated)
 }
 
@@ -61,13 +46,6 @@ pub async fn retry_missing_catalog_thumbnails(
             .work_thumbnail_use_case()
             .backfill_thumbnail_sizes()
             .await?;
-        modules
-            .pubsub()
-            .notify(PubSubEvent::AppSignalRefetchWorks(AppSignalPayload {
-                source: AppSignalSourcePayload::NativeMessagingHost,
-                event: AppSignalEventPayload::RefetchWorks,
-                issued_at: Utc::now(),
-            }))?;
     }
     Ok(enqueued)
 }
@@ -166,16 +144,6 @@ pub async fn register_work_from_path(
         .backfill_thumbnail_sizes()
         .await?;
 
-    // 4. RefetchWorks を通知
-    let payload = AppSignalPayload {
-        source: AppSignalSourcePayload::NativeMessagingHost,
-        event: AppSignalEventPayload::RefetchWorks,
-        issued_at: Utc::now(),
-    };
-    modules
-        .pubsub()
-        .notify(PubSubEvent::AppSignalRefetchWorks(payload))?;
-
     Ok(())
 }
 
@@ -199,13 +167,6 @@ pub async fn update_work_catalog(
         .work_thumbnail_use_case()
         .backfill_thumbnail_sizes()
         .await?;
-    modules
-        .pubsub()
-        .notify(PubSubEvent::AppSignalRefetchWorks(AppSignalPayload {
-            source: AppSignalSourcePayload::NativeMessagingHost,
-            event: AppSignalEventPayload::RefetchWorks,
-            issued_at: Utc::now(),
-        }))?;
     Ok(())
 }
 

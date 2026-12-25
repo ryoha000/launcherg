@@ -3,12 +3,11 @@ import type { WorkPathInput } from '@/lib/command'
 import type { AllGameCacheOne } from '@/lib/types'
 import { createMutation, createQuery } from '@tanstack/svelte-query'
 import { derived } from 'svelte/store'
-import { commandCopyExtensionForDevelopment, commandGetGameCandidates, commandGetIntegrationActivity, commandOpenUrl, commandRegisterWorkFromPath, commandRetryInstallation, commandSetupNativeMessagingHost, commandUpdateWorkCatalog } from '@/lib/command'
+import { commandCopyExtensionForDevelopment, commandGetGameCandidates, commandGetIntegrationActivity, commandOpenUrl, commandRegisterWorkFromPath, commandRetryInstallation, commandScanStart, commandSetupNativeMessagingHost, commandUpdateWorkCatalog } from '@/lib/command'
 
+import { refreshRegisteredWorks } from '@/lib/data/queries/libraryRefresh'
 import { queryClient } from '@/lib/data/queryClient'
 import { queryKeys } from '@/lib/data/queryKeys'
-import { registerErogamescapeInformations } from '@/lib/registerErogamescapeInformations'
-import { sidebarWorks } from '@/store/sidebarWorks'
 
 export function useIntegrationActivityQuery(poll = false) {
   return createQuery({ queryKey: queryKeys.integrationActivity.all(), queryFn: commandGetIntegrationActivity, refetchInterval: poll ? 3000 : false, staleTime: 1000 })
@@ -26,28 +25,33 @@ export function usePrepareBrowserMutation() {
 export function useOpenUrlMutation() {
   return createMutation({ mutationFn: commandOpenUrl })
 }
+export function useScanMutation() {
+  return createMutation({
+    mutationFn: ({ paths, useCache }: { paths: string[], useCache: boolean }) => commandScanStart(paths, useCache),
+    networkMode: 'always',
+    onSuccess: () => refreshRegisteredWorks(),
+  })
+}
+
 export function useRegisterGameMutation() {
-  return createMutation({ mutationFn: async (input: { path: WorkPathInput, gameCache: AllGameCacheOne }) => {
+  return createMutation({ networkMode: 'always', mutationFn: async (input: { path: WorkPathInput, gameCache: AllGameCacheOne }) => {
     await commandRegisterWorkFromPath(input)
-    await registerErogamescapeInformations()
-    await sidebarWorks.refetch()
+    await refreshRegisteredWorks()
   } })
 }
 
 export function useGameCandidatesQuery(path: Readable<string>) {
   return createQuery(derived(path, value => ({
     queryKey: queryKeys.gameCandidates.byPath(value),
+    networkMode: 'always' as const,
     queryFn: () => commandGetGameCandidates(value),
     enabled: !!value,
   })))
 }
 
 export function useUpdateWorkCatalogMutation() {
-  return createMutation({ mutationFn: async (input: { workId: string, gameCache: AllGameCacheOne }) => {
+  return createMutation({ networkMode: 'always', mutationFn: async (input: { workId: string, gameCache: AllGameCacheOne }) => {
     await commandUpdateWorkCatalog(input.workId, input.gameCache)
-    await registerErogamescapeInformations()
-  }, onSuccess: async () => {
-    await sidebarWorks.refetch()
-    await queryClient.invalidateQueries({ queryKey: queryKeys.workDetails.all() })
+    await refreshRegisteredWorks(input.workId)
   } })
 }

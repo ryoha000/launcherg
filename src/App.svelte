@@ -8,23 +8,19 @@
   import Titlebar from '@/components/UI/Titlebar/Titlebar.svelte'
   import Layout from '@/layouts/Layout.svelte'
   import {
-    commandBackfillThumbnailSizes,
-    commandGetWorkDetailsByWorkId,
-    commandLinkUnmappedDmmTitles,
-    commandListWorkLnks,
     commandProcessPendingExeLinks,
     commandShowOsNotification,
   } from '@/lib/command'
+  import { initializeLibraryCatalog, refreshPurchaseCatalog } from '@/lib/data/queries/libraryRefresh'
+  import { fetchWorkDetailsByWorkId } from '@/lib/data/queries/workDetails'
+  import { fetchWorkLnks } from '@/lib/data/queries/workLnk'
   import { queryClient } from '@/lib/data/queryClient'
   import { queryKeys } from '@/lib/data/queryKeys'
   import { buildWorkOpenDeepLink, parseDeepLinkUrl } from '@/lib/deepLink'
   import { useEvent } from '@/lib/event'
   import { runLocalMigrationV3 } from '@/lib/migrations/workCenteredV3'
-  import { registerErogamescapeInformations } from '@/lib/registerErogamescapeInformations'
-  import { initializeAllGameCache } from '@/lib/scrape/scrapeAllGame'
   import { showErrorToast, showInfoToast } from '@/lib/toast'
   import { routes } from '@/router/route'
-  import { sidebarWorks } from '@/store/sidebarWorks'
   import { initialize, routeLoaded } from '@/store/tabs'
 
   const appEvent = useEvent()
@@ -81,22 +77,16 @@
 
     activeDownloadNotifications.add(workId)
     try {
-      const workDetail = await commandGetWorkDetailsByWorkId(workId)
+      // 通知で無効化した詳細とリンクを画面側と共有する。未作成時だけキャッシュを待たず再確認する。
+      const [workDetail, initialLinks] = await Promise.all([fetchWorkDetailsByWorkId(workId), fetchWorkLnks(workId)])
       const notificationTitle = workDetail?.title?.trim() || workId
-
-      let isPlayable = false
-      for (let i = 0; i < 20; i += 1) {
-        const lnks = await commandListWorkLnks(workId)
-        if (lnks.length > 0) {
-          isPlayable = true
-          break
-        }
+      let links = initialLinks
+      for (let i = 1; !links.length && i < 20; i++) {
         await sleep(500)
+        links = await fetchWorkLnks(workId, true)
       }
-
-      if (!isPlayable) {
+      if (!links.length)
         return
-      }
 
       notifiedDownloads.add(workId)
       const activationUrl = buildWorkOpenDeepLink(workId, {
@@ -134,28 +124,11 @@
     await handleDeepLinkUrl(pending.activationUrl)
   }
 
-  const refreshWorks = () => Promise.all([
-    sidebarWorks.refetch(),
-    queryClient.invalidateQueries({ queryKey: queryKeys.workDetails.all() }),
-  ])
-
-  const refreshPurchaseCatalog = async () => {
-    try {
-      await commandLinkUnmappedDmmTitles()
-    }
-    finally {
-      await refreshWorks()
-    }
-    if (await registerErogamescapeInformations())
-      await refreshWorks()
-  }
-
   const init = async () => {
     await runLocalMigrationV3()
     await commandProcessPendingExeLinks()
     initialize()
-    void initializeAllGameCache(refreshPurchaseCatalog).catch(error => console.error('作品カタログの更新に失敗しました', error))
-    commandBackfillThumbnailSizes()
+    void initializeLibraryCatalog().catch(error => console.error('作品カタログの更新に失敗しました', error))
   }
 
   onMount(() => {

@@ -21,18 +21,13 @@ export async function scrapeSql(query: string, colNums: number) {
         return
       }
       const row: string[] = []
-      let isSkip = false
+      const cells = tr.children
       for (let index = 0; index < colNums; index++) {
-        const scrapeIndex = index + 1
-        const col = tr.querySelector(`td:nth-child(${scrapeIndex})`)
-        if (!col) {
-          isSkip = true
-          break
-        }
-        row.push(convertSpecialCharacters(col.innerHTML))
-      }
-      if (isSkip) {
-        return
+        const col = cells[index]
+        if (!col || col.tagName !== 'TD')
+          return
+        // テキストだけのセルは DOMParser が既に実体参照を展開済み。
+        row.push(col.childElementCount ? convertSpecialCharacters(col.innerHTML) : col.textContent ?? '')
       }
       rows.push(row)
     })

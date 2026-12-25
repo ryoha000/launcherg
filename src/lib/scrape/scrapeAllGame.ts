@@ -23,13 +23,14 @@ ELSE '' END AS thumbnail_url FROM gamelist`
 export async function scrapeAllGameCacheOnes(ids: number[]) {
   const idGameNamePairs: AllGameCacheOne[] = []
   for (let i = 0; i < ids.length; i += STEP) {
+    if (i > 0)
+      await new Promise(resolve => setTimeout(resolve, 2000))
     const inQuery = ids.slice(i, i + STEP).map(v => `'${v}'`).join(',')
     const query = `${ALL_GAME_CACHE_BASE_QUERY} WHERE id IN (${inQuery});`
     const rows = await scrapeSql(query, 3)
     idGameNamePairs.push(
       ...rows.map(v => ({ id: +v[0], gamename: v[1], thumbnailUrl: v[2] })),
     )
-    await new Promise(resolve => setTimeout(resolve, 2000))
   }
 
   return idGameNamePairs
@@ -96,10 +97,12 @@ export async function initializeAllGameCache(onCatalogReady?: () => Promise<void
   const invalidIds = await commandGetInvalidThumbnailCacheIds()
   const repairBatchSize = 500
   for (let i = 0; i < invalidIds.length; i += repairBatchSize) {
+    if (i > 0)
+      await new Promise(resolve => setTimeout(resolve, 2000))
     const refreshed = await scrapeAllGameCacheOnes(invalidIds.slice(i, i + repairBatchSize))
     if (refreshed.length > 0) {
       await commandUpdateAllGameCache(refreshed)
     }
   }
-  await commandRetryMissingCatalogThumbnails()
+  return commandRetryMissingCatalogThumbnails()
 }

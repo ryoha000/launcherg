@@ -1,18 +1,17 @@
-import { commandScanStart } from '@/lib/command'
-import { registerErogamescapeInformations } from '@/lib/registerErogamescapeInformations'
+import { get } from 'svelte/store'
+import { useScanMutation } from '@/lib/data/queries/integrationActivity'
 import { showErrorToast, showInfoToast } from '@/lib/toast'
-import { sidebarWorks } from '@/store/sidebarWorks'
 
 export function useAutoImport() {
+  const scan = useScanMutation()
   let isLoading = $state(false)
   let useCache = $state(true)
 
-  const executeImport = async (paths: string[]) => {
+  const executeImport = async (paths: string[], startListening: () => Promise<void>) => {
     isLoading = true
     try {
-      const res = await commandScanStart(paths, useCache)
-      await registerErogamescapeInformations()
-      await sidebarWorks.refetch()
+      await startListening()
+      const res = await get(scan).mutateAsync({ paths, useCache })
 
       const text = res.length
         ? res.length === 1 ? `「${res[0]}」を追加しました` : `${res.length}本のゲームを追加しました`

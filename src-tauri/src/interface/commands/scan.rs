@@ -1,13 +1,8 @@
-use chrono::Utc;
 use std::sync::Arc;
 use tauri::State;
 
 use crate::interface::error::CommandError;
 use crate::interface::module::{Modules, ModulesExt};
-use domain::pubsub::event::{
-    AppSignalEventPayload, AppSignalPayload, AppSignalSourcePayload, PubSubEvent,
-};
-use domain::pubsub::PubSubService;
 use domain::service::image_queue_drain::ImageQueueDrainService;
 
 #[tauri::command]
@@ -37,16 +32,6 @@ pub async fn scan_start(
         .backfill_thumbnail_sizes()
         .await
         .map_err(|e| CommandError::Anyhow(anyhow::anyhow!(e.to_string())))?;
-
-    // 4. RefetchWorks を通知
-    let payload = AppSignalPayload {
-        source: AppSignalSourcePayload::NativeMessagingHost,
-        event: AppSignalEventPayload::RefetchWorks,
-        issued_at: Utc::now(),
-    };
-    modules
-        .pubsub()
-        .notify(PubSubEvent::AppSignalRefetchWorks(payload))?;
 
     Ok(gamenames)
 }
