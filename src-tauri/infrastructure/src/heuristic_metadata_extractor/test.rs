@@ -6,6 +6,64 @@ use domain::{
 };
 
 #[test]
+#[ignore = "task bench:tauri:scan"]
+fn bench_scan_四万タイトルで実行ファイルとリンク各五百件を判定する() {
+    let title = |i| format!("星空の物語と青い空 第{i:05}章");
+    let matcher = Arc::new(Matcher::with_default_config(
+        (1..=40_000)
+            .map(|i| AllGameCacheOne::new(100_000 + i, title(i)))
+            .collect(),
+    ));
+    let candidates: Vec<_> = (1..=1000)
+        .map(|i| {
+            let root = std::path::Path::new(r"C:\games").join(title(i));
+            if i % 2 == 0 {
+                WorkCandidate::new(root.join("Game.exe"), CandidateKind::Exe)
+            } else {
+                WorkCandidate::new(
+                    root.join(format!("{}.lnk", title(i))),
+                    CandidateKind::Shortcut,
+                )
+            }
+        })
+        .collect();
+    let mut reader = MockLaunchMetadataReader::new();
+    reader.expect_read().returning(|candidate| {
+        let root = candidate.path.parent().unwrap().to_owned();
+        let target = root.join("Game.exe");
+        let name = root.file_name().unwrap().to_string_lossy().into_owned();
+        Ok(Some(LaunchMetadata {
+            product_name: name.clone(),
+            file_description: name,
+            installed_product_name: None,
+            has_arguments: false,
+            arguments: String::new(),
+            installation: Some(domain::scan::GameInstallation {
+                root,
+                evidence: "Arc".into(),
+                launch_candidates: vec![target.clone()],
+                config_titles: vec![],
+            }),
+            target,
+        }))
+    });
+    matcher.find_scan_candidates(&title(1));
+    let extractor = HeuristicMetadataExtractor::with_metadata_reader(matcher, Arc::new(reader));
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        for (i, c) in candidates.iter().enumerate() {
+            let WorkCandidateOrResolvedWork::Resolved(work) = extractor.enrich(c.clone()).unwrap()
+            else {
+                panic!("候補 {} を判定できませんでした", i + 1)
+            };
+            assert_eq!(work.egs_id, Some(100_001 + i as i32));
+            assert_eq!(&work.candidate, c);
+        }
+        eprintln!("scan_enrich_1000={:?}", start.elapsed());
+    }
+}
+
+#[test]
 fn clean_metadata_起動メニューの役割を除いて作品名を使う() {
     for (input, expected) in [
         (
@@ -200,7 +258,7 @@ fn enrich_複数の独立した根拠で一意に確定できる場合だけ登�
         };
         reader
             .expect_read()
-            .times(1)
+            .times(2)
             .returning(move |_| Ok(Some(metadata.clone())));
         let extractor = HeuristicMetadataExtractor::with_metadata_reader(
             Arc::new(Matcher::with_default_config(catalog)),
@@ -215,6 +273,12 @@ fn enrich_複数の独立した根拠で一意に確定できる場合だけ登�
         // Act
         let result = extractor.enrich(candidate.clone()).unwrap();
         // Assert
+        assert_eq!(
+            extractor.diagnose(candidate.clone()).0,
+            result,
+            "{}",
+            case.label
+        );
         let actual = match result {
             WorkCandidateOrResolvedWork::Resolved(work) => {
                 assert_eq!(work.candidate, candidate);

@@ -1,5 +1,7 @@
+use crate::windowsimpl::com::{batch_workers, read_wide_buffer, ComScope};
 use domain::scan::{CandidateKind, LaunchMetadata, LaunchMetadataReader, WorkCandidate};
 use std::{
+    collections::HashMap,
     ffi::c_void,
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -8,68 +10,100 @@ use std::{
 use windows::{
     core::{ComInterface, PCWSTR},
     Win32::{
-        Foundation::RPC_E_CHANGED_MODE,
         Storage::FileSystem::{
             GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, WIN32_FIND_DATAW,
         },
-        System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-            COINIT_MULTITHREADED, STGM_READ,
-        },
+        System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ},
         UI::Shell::{IShellLinkW, ShellLink},
     },
 };
 
 #[derive(Default)]
 pub(super) struct WindowsLaunchMetadataReader {
-    installed: std::sync::Mutex<
-        Option<(
-            std::time::Instant,
-            Vec<super::installed_products::InstalledProduct>,
-        )>,
-    >,
+    inspections: super::installation::ScanInspections,
+    installed: std::sync::Mutex<Option<(std::time::Instant, HashMap<String, String>)>>,
+}
+
+fn resolve_target(
+    candidate: &WorkCandidate,
+    reader: &mut ShortcutReader,
+    with_arguments: bool,
+) -> anyhow::Result<Option<(PathBuf, String)>> {
+    if !candidate.path.is_file() {
+        return Ok(None);
+    }
+    let (target, arguments) = match candidate.kind {
+        CandidateKind::Exe if extension_is(&candidate.path, "exe") => {
+            (candidate.path.clone(), String::new())
+        }
+        CandidateKind::Shortcut if extension_is(&candidate.path, "lnk") => {
+            reader.read(&candidate.path, with_arguments)?
+        }
+        _ => return Ok(None),
+    };
+    if !extension_is(&target, "exe") || !target.is_absolute() || !is_pe_executable(&target)? {
+        return Ok(None);
+    }
+    Ok(Some((target, arguments)))
+}
+
+fn resolve_chunk(candidates: &[WorkCandidate], output: &mut [Option<PathBuf>]) {
+    let mut reader = ShortcutReader::default();
+    for (item, target) in candidates.iter().zip(output) {
+        *target = resolve_target(item, &mut reader, false)
+            .ok()
+            .flatten()
+            .map(|(path, _)| path);
+    }
+}
+
+fn resolve_targets(candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>> {
+    // 分割した出力領域に直接書き込み、起動先を解決できない場合も登録順を維持する。
+    let mut targets = vec![None; candidates.len()];
+    let threads = batch_workers(candidates.len());
+    if threads == 1 {
+        resolve_chunk(candidates, &mut targets);
+    } else {
+        let size = candidates.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            for (chunk, output) in candidates.chunks(size).zip(targets.chunks_mut(size)) {
+                scope.spawn(move || resolve_chunk(chunk, output));
+            }
+        });
+    }
+    targets
 }
 
 impl LaunchMetadataReader for WindowsLaunchMetadataReader {
+    fn read_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>> {
+        resolve_targets(candidates)
+    }
+
     fn read(&self, candidate: &WorkCandidate) -> anyhow::Result<Option<LaunchMetadata>> {
-        if !candidate.path.is_file() {
+        let Some((target, arguments)) =
+            resolve_target(candidate, &mut ShortcutReader::default(), true)?
+        else {
             return Ok(None);
-        }
-        let (target, arguments) = match candidate.kind {
-            CandidateKind::Exe => (candidate.path.clone(), String::new()),
-            CandidateKind::Shortcut => {
-                if !extension_is(&candidate.path, "lnk") {
-                    return Ok(None);
-                }
-                let (target, arguments) = read_shortcut(&candidate.path)?;
-                (target, arguments)
-            }
-            _ => return Ok(None),
         };
-        if !extension_is(&target, "exe") || !target.is_absolute() || !is_pe_executable(&target)? {
-            return Ok(None);
-        }
         let (product_name, file_description) = version_strings(&target).unwrap_or_default();
+        let target_key = target.to_string_lossy().to_ascii_lowercase();
         let installed_product_name = self.installed.lock().ok().and_then(|mut cache| {
             if cache
                 .as_ref()
                 .is_none_or(|(at, _)| at.elapsed().as_secs() >= 30)
             {
-                *cache = Some((std::time::Instant::now(), super::installed_products::read()));
+                let mut titles = HashMap::new();
+                for product in super::installed_products::read() {
+                    titles
+                        .entry(product.executable.to_string_lossy().to_ascii_lowercase())
+                        .or_insert(product.title);
+                }
+                *cache = Some((std::time::Instant::now(), titles));
             }
-            cache
-                .as_ref()?
-                .1
-                .iter()
-                .find(|p| {
-                    p.executable
-                        .to_string_lossy()
-                        .eq_ignore_ascii_case(&target.to_string_lossy())
-                })
-                .map(|p| p.title.clone())
+            cache.as_ref()?.1.get(&target_key).cloned()
         });
         Ok(Some(LaunchMetadata {
-            installation: super::installation::inspect(&target, &product_name),
+            installation: self.inspections.inspect(&target, &product_name),
             target,
             product_name,
             file_description,
@@ -90,44 +124,38 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
 
-struct ComGuard(bool);
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
-    }
+/// 同じスレッドで多数のショートカットを読む間、COM と UTF-16 バッファを共有する。
+#[derive(Default)]
+struct ShortcutReader {
+    scope: Option<ComScope>,
+    buffer: Vec<u16>,
 }
 
-fn read_shortcut(path: &Path) -> anyhow::Result<(PathBuf, String)> {
-    unsafe {
-        let initialized = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let _com = match initialized {
-            Ok(()) => ComGuard(true),
-            Err(error) if error.code() == RPC_E_CHANGED_MODE => ComGuard(false),
-            Err(error) => return Err(error.into()),
-        };
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        let persist: IPersistFile = link.cast()?;
-        let path = wide(&path.to_string_lossy());
-        persist.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
-        let mut target = vec![0u16; 32768];
-        let mut arguments = vec![0u16; 32768];
-        link.GetPath(&mut target, &mut WIN32_FIND_DATAW::default(), 0)?;
-        link.GetArguments(&mut arguments)?;
-        let target = String::from_utf16(
-            &target[..target
-                .iter()
-                .position(|ch| *ch == 0)
-                .unwrap_or(target.len())],
-        )?;
-        let arguments = String::from_utf16(
-            &arguments[..arguments
-                .iter()
-                .position(|ch| *ch == 0)
-                .unwrap_or(arguments.len())],
-        )?;
-        Ok((target.into(), arguments))
+impl ShortcutReader {
+    fn read(&mut self, path: &Path, with_arguments: bool) -> anyhow::Result<(PathBuf, String)> {
+        if self.scope.is_none() {
+            self.scope = Some(ComScope::for_reading()?);
+            self.buffer.resize(32768, 0);
+        }
+        // SAFETY: COM の初期化済みスレッドで、入力の終端と出力の長さを保証する。
+        // 前のリンクの情報を流用しないよう IShellLinkW 自体は毎回作成する。
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let persist: IPersistFile = link.cast()?;
+            let path = wide(&path.to_string_lossy());
+            persist.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
+            self.buffer[0] = 0;
+            link.GetPath(&mut self.buffer, &mut WIN32_FIND_DATAW::default(), 0)?;
+            let target = read_wide_buffer(&self.buffer)?;
+            let arguments = if with_arguments {
+                self.buffer[0] = 0;
+                link.GetArguments(&mut self.buffer)?;
+                read_wide_buffer(&self.buffer)?
+            } else {
+                String::new()
+            };
+            Ok((target.into(), arguments))
+        }
     }
 }
 

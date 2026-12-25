@@ -195,7 +195,8 @@ fn diagnose_曖昧な候補と起動先が未確定の結果を保持する() {
                     CandidateKind::Shortcut,
                 )
             };
-            let (result, _) = extractor.diagnose(candidate);
+            let (result, _) = extractor.diagnose(candidate.clone());
+            assert_eq!(extractor.enrich(candidate).unwrap(), result);
             match result {
                 WorkCandidateOrResolvedWork::Resolved(work) => {
                     assert_eq!(work.egs_id, Some(expected));
@@ -311,7 +312,7 @@ fn diagnose_本体自身の引数と正式な起動メニューを保全して�
         let mut reader = MockLaunchMetadataReader::new();
         reader
             .expect_read()
-            .times(1)
+            .times(2)
             .returning(move |_| Ok(Some(metadata.clone())));
         let extractor = HeuristicMetadataExtractor::with_metadata_reader(
             Arc::new(Matcher::with_default_config(vec![AllGameCacheOne::new(
@@ -325,6 +326,7 @@ fn diagnose_本体自身の引数と正式な起動メニューを保全して�
             CandidateKind::Shortcut,
         );
         let (result, diagnostic) = extractor.diagnose(candidate.clone());
+        assert_eq!(extractor.enrich(candidate.clone()).unwrap(), result);
         match result {
             WorkCandidateOrResolvedWork::Resolved(work) => {
                 assert!(expected, "{args}");
@@ -507,7 +509,13 @@ fn diagnose_本体とカタログと起動先を独立して判定する() {
                 CandidateKind::Shortcut,
             )
         };
-        let (result, diagnostic) = extractor.diagnose(candidate);
+        let (result, diagnostic) = extractor.diagnose(candidate.clone());
+        assert_eq!(
+            extractor.enrich(candidate).unwrap(),
+            result,
+            "{}",
+            case.directory
+        );
         let actual = match result {
             WorkCandidateOrResolvedWork::Resolved(work) => work.egs_id,
             WorkCandidateOrResolvedWork::Recognized(work) => {

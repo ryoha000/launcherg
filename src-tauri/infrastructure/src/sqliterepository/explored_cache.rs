@@ -22,11 +22,15 @@ impl ExploredCacheRepository for RepositoryImpl<domain::explored_cache::Explored
         self.executor
             .with_conn(|conn| {
                 Box::pin(async move {
-                    let mut qb = sqlx::QueryBuilder::new("INSERT INTO explored_caches (path) ");
-                    qb.push_values(cache, |mut b, new| {
-                        b.push_bind(new);
-                    });
-                    qb.build().execute(conn).await?;
+                    // UNIQUE(path) で既存パスを除き、件数が多くてもバインド変数は1つにする。
+                    sqlx::query(
+                        "INSERT INTO explored_caches (path)
+                         SELECT value FROM json_each(?) WHERE true
+                         ON CONFLICT(path) DO NOTHING",
+                    )
+                    .bind(serde_json::to_string(&cache)?)
+                    .execute(conn)
+                    .await?;
                     Ok::<(), anyhow::Error>(())
                 })
             })

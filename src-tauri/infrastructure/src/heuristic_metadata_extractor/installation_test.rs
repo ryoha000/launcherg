@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+#[ignore = "task bench:tauri:scan"]
+fn bench_scan_同じフォルダーの候補に対してゲーム構成を調べる() {
+    // フォルダーの再走査・各実行ファイルのバージョン確認のコストを測る。
+    for (count, recognized) in [(128, false), (32, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..1000 {
+            fs::write(dir.path().join(format!("resource{i}.bin")), []).unwrap();
+        }
+        if recognized {
+            for name in ["script.arc", "voice.arc", "bgm.arc"] {
+                fs::write(dir.path().join(name), []).unwrap();
+            }
+        }
+        let candidates: Vec<_> = (0..count)
+            .map(|i| {
+                let path = dir.path().join(format!("ゲーム{i}.exe"));
+                pe(&path);
+                path
+            })
+            .collect();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let scan = ScanInspections::default();
+            let found = candidates
+                .iter()
+                .filter_map(|path| scan.inspect(path, ""))
+                .map(|install| install.launch_candidates.len())
+                .sum::<usize>();
+            eprintln!("scan_folder_{count}={:?}", start.elapsed());
+            assert_eq!(found, if recognized { count * count } else { 0 });
+        }
+    }
+}
+
 fn pe(path: &Path) {
     let mut bytes = vec![0u8; 88];
     bytes[..2].copy_from_slice(b"MZ");
@@ -72,7 +107,7 @@ fn inspect_対応するゲームデータと実行可能な本体の組を必要
         for name in case.exes {
             pe(&dir.path().join(name));
         }
-        let result = inspect(&dir.path().join(case.exes[0]), "");
+        let result = ScanInspections::default().inspect(&dir.path().join(case.exes[0]), "");
         let actual: Vec<_> = result
             .map(|r| {
                 r.launch_candidates
@@ -86,11 +121,56 @@ fn inspect_対応するゲームデータと実行可能な本体の組を必要
 }
 
 #[test]
+fn inspect_同じフォルダーの並列検査結果はスキャンをまたいで使わない() {
+    struct Case {
+        installed: bool,
+    }
+    for case in [Case { installed: true }, Case { installed: false }] {
+        // Arrange
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("本体.exe");
+        let other = dir.path().join("別.exe");
+        let data = dir.path().join("本体.pfs");
+        pe(&target);
+        pe(&other);
+        if case.installed {
+            fs::write(&data, []).unwrap();
+        }
+        let scan = ScanInspections::default();
+
+        // Act
+        let found = std::thread::scope(|scope| {
+            let first = scope.spawn(|| scan.inspect(&target, ""));
+            let second = scan.inspect(&other, "");
+            [first.join().unwrap(), second]
+        });
+        if case.installed {
+            fs::remove_file(&data).unwrap();
+        } else {
+            fs::write(&data, []).unwrap();
+        }
+
+        // Assert
+        assert_eq!(scan.folders.lock().unwrap().len(), 1);
+        for install in found.into_iter().chain([scan.inspect(&other, "")]) {
+            assert_eq!(install.is_some(), case.installed);
+            if let Some(result) = install {
+                assert_eq!(result.launch_candidates, std::slice::from_ref(&target));
+            }
+        }
+        let next = ScanInspections::default().inspect(&target, "");
+        assert_ne!(next.is_some(), case.installed);
+    }
+}
+
+#[test]
 fn inspect_拡張子だけexeのファイルを本体にしない() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("Fake.exe"), "not an executable").unwrap();
     fs::write(dir.path().join("Fake.pfs"), "data").unwrap();
-    assert!(inspect(&dir.path().join("Fake.exe"), "").is_none());
+    assert!(ScanInspections::default()
+        .inspect(&dir.path().join("Fake.exe"), "")
+        .is_none());
 }
 
 #[test]
@@ -106,17 +186,22 @@ fn inspect_siglusのランチャー配下で同じ本体のデータと設定を
     fs::write(settings.join("日本語.INI"), sjis).unwrap();
     fs::write(data.join("Gameexe.dat"), []).unwrap();
     fs::write(settings.join("Scene.pck"), []).unwrap();
-    assert!(inspect(&launcher, "SiglusStart").is_none());
+    assert!(ScanInspections::default()
+        .inspect(&launcher, "SiglusStart")
+        .is_none());
 
     fs::write(data.join("Scene.pck"), []).unwrap();
-    assert!(inspect(&launcher, "別のランチャー").is_none());
-    let install = inspect(&launcher, "SiglusStart").unwrap();
+    let scan = ScanInspections::default();
+    assert!(scan.inspect(&launcher, "別のランチャー").is_none());
+    let install = scan.inspect(&launcher, "SiglusStart").unwrap();
     assert_eq!(install.config_titles, ["モザイクの天使"]);
     assert_eq!(install.root, dir.path());
     assert_eq!(install.launch_candidates, [launcher.clone()]);
 
     fs::write(settings.join("Gameexe.dat"), []).unwrap();
-    assert!(inspect(&launcher, "SiglusStart").is_none());
+    assert!(ScanInspections::default()
+        .inspect(&launcher, "SiglusStart")
+        .is_none());
 }
 
 #[test]
@@ -152,6 +237,8 @@ fn inspect_補助ツールを候補から外して同じフォルダの本体を
     ] {
         pe(&dir.path().join(name));
     }
-    let result = inspect(&dir.path().join("FileCheck.exe"), "").unwrap();
+    let result = ScanInspections::default()
+        .inspect(&dir.path().join("FileCheck.exe"), "")
+        .unwrap();
     assert_eq!(result.launch_candidates, vec![dir.path().join("Game.exe")]);
 }

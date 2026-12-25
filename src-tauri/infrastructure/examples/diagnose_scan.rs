@@ -94,7 +94,7 @@ async fn main() -> anyhow::Result<()> {
             ));
         }
     }
-    for candidate in LocalFileSystem.walk_dir(&roots, None)? {
+    for candidate in LocalFileSystem.walk_dir(roots, None)? {
         inputs.push((candidate, None));
     }
     // 本番同様 blocking プールで読む。診断では I/O を8件に制限し、出力順は維持。

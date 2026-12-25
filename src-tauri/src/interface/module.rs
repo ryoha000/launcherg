@@ -35,6 +35,16 @@ use domain::repository::all_game_cache::AllGameCacheRepository as _;
 use domain::repository::manager::RepositoryManager as _;
 use tauri::AppHandle;
 
+type ScanPipeline<P> = WorkPipelineUseCase<
+    SqliteRepositoryManager,
+    SqliteRepositories,
+    P,
+    LocalFileSystem,
+    HeuristicMetadataExtractor,
+    HeuristicDuplicateResolver,
+    WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
+>;
+
 pub struct Modules {
     extension_manager_use_case:
         ExtensionManagerUseCase<PubSub, NativeMessagingHostClientFactoryImpl>,
@@ -48,16 +58,9 @@ pub struct Modules {
         Windows,
         WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
     >,
-    work_pipeline_use_case: WorkPipelineUseCase<
-        SqliteRepositoryManager,
-        SqliteRepositories,
-        PubSub,
-        LocalFileSystem,
-        HeuristicMetadataExtractor,
-        HeuristicDuplicateResolver,
-        WorkLinkerImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-        WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-    >,
+    repo_manager: Arc<SqliteRepositoryManager>,
+    work_registration_service:
+        Arc<WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>>,
     image_queue_use_case: ImageQueueUseCase<SqliteRepositoryManager, SqliteRepositories>,
     erogamescape_use_case: ErogamescapeUseCase<SqliteRepositoryManager, SqliteRepositories>,
     work_link_pending_exe_use_case: WorkLinkPendingExeUseCase<
@@ -96,18 +99,7 @@ pub trait ModulesExt {
         Windows,
         WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
     >;
-    fn work_pipeline_use_case(
-        &self,
-    ) -> &WorkPipelineUseCase<
-        SqliteRepositoryManager,
-        SqliteRepositories,
-        Self::PubSub,
-        LocalFileSystem,
-        HeuristicMetadataExtractor,
-        HeuristicDuplicateResolver,
-        WorkLinkerImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-        WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-    >;
+    fn work_pipeline_use_case(&self) -> ScanPipeline<Self::PubSub>;
     fn pubsub(&self) -> &Self::PubSub;
     fn game_matcher(&self) -> &std::sync::Arc<dyn GameMatcher + Send + Sync>;
     fn image_queue_runner(
@@ -171,19 +163,17 @@ impl ModulesExt for Modules {
     > {
         &self.work_use_case
     }
-    fn work_pipeline_use_case(
-        &self,
-    ) -> &WorkPipelineUseCase<
-        SqliteRepositoryManager,
-        SqliteRepositories,
-        Self::PubSub,
-        LocalFileSystem,
-        HeuristicMetadataExtractor,
-        HeuristicDuplicateResolver,
-        WorkLinkerImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-        WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-    > {
-        &self.work_pipeline_use_case
+    fn work_pipeline_use_case(&self) -> ScanPipeline<Self::PubSub> {
+        // フォルダーの検査結果は同じスキャンの候補間だけで共有する。
+        WorkPipelineUseCase::new(
+            self.repo_manager.clone(),
+            self.pubsub.clone(),
+            Arc::new(LocalFileSystem),
+            Arc::new(HeuristicMetadataExtractor::new(self.game_matcher.clone())),
+            Arc::new(HeuristicDuplicateResolver),
+            self.save_path_resolver.clone(),
+            self.work_registration_service.clone(),
+        )
     }
     fn pubsub(&self) -> &Self::PubSub {
         &self.pubsub
@@ -313,34 +303,6 @@ impl Modules {
             SqliteRepositories,
         > = AllGameCacheUseCase::with_matcher(repo_manager.clone(), game_matcher.clone());
 
-        // WorkPipelineUseCase 構築
-        let fs = std::sync::Arc::new(LocalFileSystem::default());
-        let extractor = std::sync::Arc::new(HeuristicMetadataExtractor::new(game_matcher.clone()));
-        let dedup = std::sync::Arc::new(HeuristicDuplicateResolver);
-        let work_pipeline_use_case: WorkPipelineUseCase<
-            SqliteRepositoryManager,
-            SqliteRepositories,
-            PubSub,
-            LocalFileSystem,
-            HeuristicMetadataExtractor,
-            HeuristicDuplicateResolver,
-            WorkLinkerImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-            WorkRegistrationServiceImpl<SqliteRepositoryManager, SqliteRepositories, Windows>,
-        > = WorkPipelineUseCase::new(
-            repo_manager.clone(),
-            pubsub.clone(),
-            fs,
-            extractor,
-            dedup,
-            resolver.clone(),
-            std::sync::Arc::new(WorkLinkerImpl::new(
-                repo_manager.clone(),
-                resolver.clone(),
-                windows.clone(),
-            )),
-            work_registration_service.clone(),
-        );
-
         // ImageQueue のイベントハンドラ: Tauri 側は PubSub を利用
         let pubsub_handler = std::sync::Arc::new(ImageQueuePubSubHandler::new(
             repo_manager.clone(),
@@ -370,7 +332,8 @@ impl Modules {
             erogamescape_use_case,
             work_use_case,
             work_link_pending_exe_use_case,
-            work_pipeline_use_case,
+            repo_manager,
+            work_registration_service,
             pubsub,
             game_matcher,
             image_queue_runner,

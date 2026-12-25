@@ -9,7 +9,6 @@ mod tests {
         CandidateKind, MockDuplicateResolver, MockFileSystem, MockMetadataExtractor, ResolvedWork,
         WorkCandidate, WorkCandidateOrResolvedWork,
     };
-    use domain::service::work_linker::MockWorkLinker;
     use domain::service::work_registration::MockWorkRegistrationService;
 
     use crate::repositorymock::{TestRepositories, TestRepositoryManager};
@@ -25,15 +24,6 @@ mod tests {
             self.events.lock().unwrap().push(event);
             Ok(())
         }
-    }
-
-    fn default_linker() -> Arc<MockWorkLinker> {
-        let mut linker = MockWorkLinker::new();
-        linker
-            .expect_ensure_links()
-            .times(0..)
-            .returning(|_| Box::pin(async { Ok::<_, anyhow::Error>(()) }));
-        Arc::new(linker)
     }
 
     fn default_registrar() -> Arc<MockWorkRegistrationService> {
@@ -74,16 +64,14 @@ mod tests {
         }
         let manager = Arc::new(TestRepositoryManager::new(repos));
 
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub.clone(),
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
         let roots: Vec<PathBuf> = vec![];
@@ -114,16 +102,14 @@ mod tests {
         d.expect_resolve().returning(|items| items);
         let dedup = Arc::new(d);
         let manager = Arc::new(TestRepositoryManager::new(TestRepositories::default()));
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub.clone(),
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
         let _ = uc
@@ -164,20 +150,18 @@ mod tests {
         d.expect_resolve().returning(|items| items);
         let dedup = Arc::new(d);
         let manager = Arc::new(TestRepositoryManager::new(TestRepositories::default()));
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub.clone(),
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
 
-        let mut rx = uc.open_candidate_stream(&[], false).await.unwrap();
+        let mut rx = uc.open_candidate_stream(Vec::new(), false).await.unwrap();
         let mut received = Vec::new();
         while let Some(candidate) = rx.recv().await {
             received.push(candidate);
@@ -216,19 +200,17 @@ mod tests {
         let extractor = Arc::new(MockMetadataExtractor::new());
         let dedup = Arc::new(MockDuplicateResolver::new());
         let manager = Arc::new(TestRepositoryManager::new(TestRepositories::default()));
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub,
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
-        let _ = uc.open_candidate_stream(&[], false).await.unwrap();
+        let _ = uc.open_candidate_stream(Vec::new(), false).await.unwrap();
     }
 
     #[tokio::test]
@@ -250,19 +232,17 @@ mod tests {
                 .returning(|| Box::pin(async move { Ok::<_, anyhow::Error>(HashSet::new()) }));
         }
         let manager = Arc::new(TestRepositoryManager::new(repos));
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub,
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
-        let _ = uc.open_candidate_stream(&[], true).await.unwrap();
+        let _ = uc.open_candidate_stream(Vec::new(), true).await.unwrap();
     }
 
     // deduplicate_and_notify
@@ -276,16 +256,14 @@ mod tests {
             .returning(|items| items.into_iter().take(1).collect());
         let dedup = Arc::new(d);
         let manager = Arc::new(TestRepositoryManager::new(TestRepositories::default()));
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub.clone(),
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
         let resolved = vec![
@@ -342,16 +320,14 @@ mod tests {
             });
         }
         let manager = Arc::new(TestRepositoryManager::new(repos));
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub,
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
 
@@ -373,7 +349,6 @@ mod tests {
         let dedup = Arc::new(MockDuplicateResolver::new());
         let repos = TestRepositories::default();
         let manager = Arc::new(TestRepositoryManager::new(repos));
-        let linker = default_linker();
         let mut registrar = MockWorkRegistrationService::new();
         registrar
             .expect_register_local()
@@ -402,14 +377,13 @@ mod tests {
                 })
             });
         let registrar = Arc::new(registrar);
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub,
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
         let items = vec![ResolvedWork::new(
@@ -444,21 +418,19 @@ mod tests {
                 .returning(|_| Box::pin(async { Ok::<_, anyhow::Error>(vec![]) }));
         }
         let manager = Arc::new(TestRepositoryManager::new(repos));
-        let linker = default_linker();
         let mut registrar = MockWorkRegistrationService::new();
         registrar
             .expect_register_local()
             .times(1)
             .returning(|_| Box::pin(async { Err(anyhow::anyhow!("fail")) }));
         let registrar = Arc::new(registrar);
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub.clone(),
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
         let items = vec![ResolvedWork::new(
@@ -473,41 +445,33 @@ mod tests {
 
     // update_explored_cache
     #[tokio::test]
-    async fn update_explored_cache_差分のみaddされる() {
+    async fn update_explored_cache_全件の再読込なしで重複を除いて登録する() {
         let pubsub = MockPubSub::default();
         let fs = Arc::new(MockFileSystem::new());
         let extractor = Arc::new(MockMetadataExtractor::new());
         let dedup = Arc::new(MockDuplicateResolver::new());
         let repos = TestRepositories::default();
         {
-            use std::iter::FromIterator;
             let mut explored = repos.explored_cache.lock().await;
-            explored.expect_get_all().returning(|| {
-                Box::pin(async {
-                    Ok::<_, anyhow::Error>(HashSet::from_iter(vec!["a".to_string()]))
-                })
-            });
-            explored.expect_add().returning(|adding| {
-                assert!(adding.contains("b"));
-                assert!(!adding.contains("a"));
+            explored.expect_get_all().never();
+            explored.expect_add().times(1).returning(|adding| {
+                assert_eq!(adding, HashSet::from(["a".to_owned(), "b".to_owned()]));
                 Box::pin(async { Ok::<_, anyhow::Error>(()) })
             });
         }
         let manager = Arc::new(TestRepositoryManager::new(repos));
-        let linker = default_linker();
         let registrar = default_registrar();
-        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _, _> = WorkPipelineUseCase::new(
+        let uc: WorkPipelineUseCase<_, _, _, _, _, _, _> = WorkPipelineUseCase::new(
             manager,
             pubsub,
             fs,
             extractor,
             dedup,
             Arc::new(domain::service::save_path_resolver::DirsSavePathResolver::default()),
-            linker,
             registrar,
         );
         let _ = uc
-            .update_explored_cache(vec!["a".into(), "b".into()])
+            .update_explored_cache(vec!["a".into(), "b".into(), "b".into()])
             .await
             .unwrap();
     }

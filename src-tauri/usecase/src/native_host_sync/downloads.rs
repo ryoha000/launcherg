@@ -280,48 +280,41 @@ where
         work_id: StrId<domain::works::Work>,
         install_dir: &Path,
     ) -> anyhow::Result<()> {
-        // 候補列挙: インストールディレクトリ以下を走査
-        let roots = vec![install_dir.to_path_buf()];
-        let iter = match self.fs.walk_dir(&roots, None) {
-            Ok(it) => it,
-            Err(e) => {
+        let fs = self.fs.clone();
+        let root = install_dir.to_owned();
+        let selected = tokio::task::spawn_blocking(move || {
+            let iter = fs.walk_dir(vec![root.clone()], None).inspect_err(|err| {
                 log::warn!(
                     "failed to enumerate candidates: {} ({})",
-                    install_dir.display(),
-                    e
+                    root.display(),
+                    err
                 );
-                return Err(e.into());
+            })?;
+            let folder = root
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            let mut best = None;
+            let mut best_rank = None;
+            for candidate in iter {
+                if !matches!(
+                    candidate.kind,
+                    domain::scan::CandidateKind::Exe | domain::scan::CandidateKind::Shortcut
+                ) || Self::is_excluded_install_candidate(&candidate.path)
+                {
+                    continue;
+                }
+                let rank = Self::rank_install_candidate(&folder, &candidate.kind, &candidate.path);
+                if best_rank.as_ref().is_none_or(|current| rank > *current) {
+                    best_rank = Some(rank);
+                    best = Some(candidate);
+                }
             }
-        };
-
-        // 変換: 列挙結果から、主となる実行ファイル/ショートカットを 1 本選ぶ
-        let mut best_task: Option<WorkLinkTask> = None;
-        let mut best_rank: Option<InstallCandidateRank> = None;
-        for candidate in iter {
-            if !matches!(
-                &candidate.kind,
-                domain::scan::CandidateKind::Exe | domain::scan::CandidateKind::Shortcut
-            ) {
-                continue;
-            }
-
-            let task = WorkLinkTask {
-                work_id: work_id.clone(),
-                kind: candidate.kind.clone(),
-                src: candidate.path,
-            };
-            if Self::is_excluded_install_candidate(&task.src) {
-                continue;
-            }
-            let rank = Self::rank_install_candidate(install_dir, &task.kind, &task.src);
-            if best_rank.as_ref().map_or(true, |current| rank > *current) {
-                best_rank = Some(rank);
-                best_task = Some(task);
-            }
-        }
-
-        // 候補なしなら終了
-        let Some(task) = best_task else {
+            Ok::<_, anyhow::Error>(best)
+        })
+        .await??;
+        let Some(candidate) = selected else {
             log::warn!(
                 "no executable candidates found in {}",
                 install_dir.display()
@@ -332,16 +325,19 @@ where
             );
         };
 
-        self.record_install_metadata(work_id.clone(), &task.src)
+        self.record_install_metadata(work_id.clone(), &candidate.path)
             .await?;
-
-        // 実行: リンク作成を委譲
-        self.linker.ensure_links(vec![task]).await?;
-        Ok(())
+        self.linker
+            .ensure_links(vec![WorkLinkTask {
+                work_id,
+                kind: candidate.kind,
+                src: candidate.path,
+            }])
+            .await
     }
 
     fn rank_install_candidate(
-        install_dir: &Path,
+        install_dir_name: &str,
         kind: &domain::scan::CandidateKind,
         path: &Path,
     ) -> InstallCandidateRank {
@@ -368,11 +364,6 @@ where
             .and_then(|v| v.to_str())
             .unwrap_or_default()
             .to_lowercase();
-        let install_dir_name = install_dir
-            .file_name()
-            .and_then(|v| v.to_str())
-            .unwrap_or_default()
-            .to_lowercase();
         let file_name_is_priority = INSTALL_PRIORITY_NAMES.iter().any(|name| file_name == *name);
 
         // 主exeは「インストール先ディレクトリ名」またはその直下の親フォルダ名と
@@ -382,7 +373,7 @@ where
         let exact_name_score = if file_name_is_priority {
             2
         } else if !install_dir_name.is_empty()
-            && (stem.contains(&install_dir_name) || install_dir_name.contains(&stem))
+            && (stem.contains(install_dir_name) || install_dir_name.contains(&stem))
         {
             1
         } else if !parent.is_empty() && (stem.contains(&parent) || parent.contains(&stem)) {

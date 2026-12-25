@@ -19,7 +19,7 @@ fn create_dir(path: &Path) {
 
 fn collect_set(
     fs_impl: &LocalFileSystem,
-    roots: &[PathBuf],
+    roots: Vec<PathBuf>,
     exclude: Option<ExploredCache>,
 ) -> HashSet<(String, CandidateKind)> {
     let iter = fs_impl
@@ -51,7 +51,8 @@ fn walk_dir_テーブルテスト() {
                 let root = tmp.path().to_path_buf();
                 let p_exe = root.join("game.exe");
                 let p_lnk = root.join("shortcut.LNK");
-                let p_dir = root.join("folder");
+                let p_dir = root.join("folder.EXE");
+                create_dir(&root.join("folder.lnk"));
                 let p_other = root.join("text.txt");
                 create_file(&p_exe);
                 create_file(&p_lnk);
@@ -204,9 +205,37 @@ fn walk_dir_テーブルテスト() {
     let fs_impl = LocalFileSystem::default();
     for c in cases {
         let (tmp, roots, exclude, expected) = (c.build)(); // Arrange (per-case)
-        let actual = collect_set(&fs_impl, &roots, exclude); // Act
+        let actual = collect_set(&fs_impl, roots, exclude); // Act
         assert_eq!(actual, expected, "case: {}", c.name); // Assert
         drop(tmp);
+    }
+}
+
+#[test]
+#[ignore = "task bench:tauri:scan で明示的に実行する"]
+fn bench_scan_一万ファイルから起動候補を列挙する() {
+    let dir = tempfile::tempdir().unwrap();
+    let roots = vec![dir.path().to_path_buf()];
+    for i in 0..10_000 {
+        let extension = match i % 100 {
+            0 => "EXE",
+            1 => "lnk",
+            _ => "png",
+        };
+        create_file(
+            &dir.path()
+                .join(format!("作品{:04}/data/画像{i:05}.{extension}", i / 100)),
+        );
+    }
+    let exclude = Arc::new(ExploredCache::new());
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        let count = LocalFileSystem
+            .walk_dir(roots.clone(), Some(exclude.clone()))
+            .unwrap()
+            .count();
+        assert_eq!(count, 200);
+        println!("walk_10000={:?}", start.elapsed());
     }
 }
 

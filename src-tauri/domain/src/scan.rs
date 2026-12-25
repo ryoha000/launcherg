@@ -58,10 +58,13 @@ impl ResolvedWork {
 }
 
 pub fn local_path_key(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_lowercase()
+    let path = path.to_string_lossy();
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.contains('/') {
+        trimmed.replace('/', "\\").to_lowercase()
+    } else {
+        trimmed.to_lowercase()
+    }
 }
 
 #[derive(new, Clone, Debug, PartialEq)]
@@ -95,7 +98,7 @@ pub struct ScanContext {
 pub trait FileSystem {
     fn walk_dir(
         &self,
-        roots: &[PathBuf],
+        roots: Vec<PathBuf>,
         exclude: Option<std::sync::Arc<crate::explored_cache::ExploredCache>>,
     ) -> anyhow::Result<Box<dyn Iterator<Item = WorkCandidate> + Send>>;
     fn stat(&self, path: &Path) -> anyhow::Result<std::fs::Metadata>;
@@ -108,7 +111,8 @@ pub trait FileSystem {
 pub trait MetadataExtractor {
     fn enrich(&self, c: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork>;
     /// 既存登録との保存先比較に使う。タイトルの推測には使わない。
-    fn launch_target(&self, c: &WorkCandidate) -> Option<PathBuf>;
+    /// 解決できない候補は None とし、入力の件数と順序を保つ。
+    fn launch_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>>;
 }
 
 /// 実行せずに取得できる、起動先と実行ファイルの情報。
@@ -134,7 +138,7 @@ pub struct GameInstallation {
 }
 
 /// 本体は確認済みだが、カタログまたは起動先の確認が必要な結果。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RecognizedWork {
     pub candidate: WorkCandidate,
     pub title: String,
@@ -151,8 +155,22 @@ pub struct RecognizedWork {
 pub trait LaunchMetadataReader: Send + Sync {
     /// 解決不能・非実行ファイルは自動同定の対象外。
     fn read(&self, candidate: &WorkCandidate) -> anyhow::Result<Option<LaunchMetadata>>;
+
+    /// 既存作品との照合には起動先だけが必要で、製品情報やゲーム構成の検査は不要。
+    fn read_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>> {
+        candidates
+            .iter()
+            .map(|candidate| {
+                self.read(candidate)
+                    .ok()
+                    .flatten()
+                    .map(|metadata| metadata.target)
+            })
+            .collect()
+    }
 }
 
+#[derive(Debug, PartialEq)]
 pub enum WorkCandidateOrResolvedWork {
     Candidate(WorkCandidate),
     Recognized(RecognizedWork),

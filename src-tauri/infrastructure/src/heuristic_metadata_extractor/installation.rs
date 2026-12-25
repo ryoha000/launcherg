@@ -1,5 +1,11 @@
 use domain::scan::GameInstallation;
-use std::{collections::HashSet, fs, io::Read, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+};
 
 use super::launch_metadata::{is_pe_executable, version_strings};
 
@@ -23,26 +29,55 @@ pub(super) fn is_menu(stem: &str) -> bool {
     .contains(&stem)
 }
 
-pub(super) fn inspect(target: &Path, product_name: &str) -> Option<GameInstallation> {
-    let root = target.parent()?;
-    if product_name.eq_ignore_ascii_case("SiglusStart") {
-        if let Some(install) = super::siglus::inspect_package(target, None) {
-            return Some(install);
+type FolderResult = Arc<OnceLock<Option<GameInstallation>>>;
+
+/// 同じフォルダーを指す EXE とショートカットで、ゲーム構成の検査を共有する。
+/// 1回のスキャンで破棄し、次回はゲームの追加・削除を含めて再検査する。
+#[derive(Default)]
+pub(super) struct ScanInspections {
+    folders: Mutex<HashMap<PathBuf, FolderResult>>,
+}
+
+impl ScanInspections {
+    pub(super) fn inspect(&self, target: &Path, product_name: &str) -> Option<GameInstallation> {
+        let root = target.parent()?;
+        // SiglusStart の探索だけは起動ファイル自体が結果に含まれる。
+        if product_name.eq_ignore_ascii_case("SiglusStart") {
+            if let Some(install) = super::siglus::inspect_package(target, None) {
+                return Some(install);
+            }
+        }
+        // 他のフォルダーの検査は並行して進められるよう、I/O の前にロックを離す。
+        let entry = self
+            .folders
+            .lock()
+            .unwrap()
+            .entry(root.to_owned())
+            .or_default()
+            .clone();
+        entry.get_or_init(|| inspect_folder(root)).clone()
+    }
+}
+
+fn inspect_folder(root: &Path) -> Option<GameInstallation> {
+    let mut names = HashSet::new();
+    let mut executables = Vec::new();
+    for (i, entry) in fs::read_dir(root).ok()?.enumerate() {
+        if i >= 2048 {
+            return None;
+        }
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.ends_with(".exe") && !is_helper(&name) {
+            executables.push((entry.path(), name.clone()));
+        }
+        if entry
+            .file_type()
+            .is_ok_and(|kind| kind.is_file() || (kind.is_symlink() && entry.path().is_file()))
+        {
+            names.insert(name);
         }
     }
-    let entries: Vec<_> = fs::read_dir(root)
-        .ok()?
-        .take(2049)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    if entries.len() > 2048 {
-        return None;
-    }
-    let names: HashSet<_> = entries
-        .iter()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.file_name().to_string_lossy().to_lowercase())
-        .collect();
     let has = |name: &str| names.contains(name);
     let all = |items: &[&str]| items.iter().all(|n| has(n));
     let xp3 = has("data.xp3")
@@ -99,7 +134,9 @@ pub(super) fn inspect(target: &Path, product_name: &str) -> Option<GameInstallat
         && root.join("arc/bgm.dat").is_file()
     {
         Some("Abel: setting.abe・data.dat・画像/音楽アーカイブ")
-    } else if archive_header(&root.join("script.dat"), b"ACV1")
+    } else if has("script.dat")
+        && has("arc0.dat")
+        && archive_header(&root.join("script.dat"), b"ACV1")
         && archive_header(&root.join("arc0.dat"), b"ACV1")
     {
         Some("ACV1: script.dat・arc0.datのアーカイブ署名")
@@ -108,12 +145,7 @@ pub(super) fn inspect(target: &Path, product_name: &str) -> Option<GameInstallat
     };
     let mut ranked = Vec::new();
     let mut evidence = folder_engine.map(str::to_owned);
-    for entry in &entries {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_lowercase();
-        if !name.ends_with(".exe") || is_helper(&name) {
-            continue;
-        }
+    for (path, name) in executables {
         let stem = name.strip_suffix(".exe")?;
         let unity_dir = root.join(format!("{stem}_Data"));
         let paired = if has(&format!("{stem}.pfs")) {
@@ -129,8 +161,8 @@ pub(super) fn inspect(target: &Path, product_name: &str) -> Option<GameInstallat
                 || root.join("js/rpg_core.js").is_file())
         {
             Some("RPGツクール: Game.exe・NW.js・RPGコアスクリプト")
-        } else if root.join("resources").is_dir()
-            && has("icudtl.dat")
+        } else if has("icudtl.dat")
+            && root.join("resources").is_dir()
             && tyrano_archive(&root.join("resources/app.asar"))
         {
             Some("Tyrano: Electron・app.asar内のtyrano構成")

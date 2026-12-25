@@ -31,7 +31,7 @@ pub fn windows_metadata_reader() -> Arc<dyn LaunchMetadataReader> {
     Arc::new(launch_metadata::WindowsLaunchMetadataReader::default())
 }
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 pub struct ScanDiagnostic {
     target: Option<std::path::PathBuf>,
     reason: &'static str,
@@ -94,15 +94,10 @@ impl HeuristicMetadataExtractor {
         options: ScanExperimentOptions,
     ) -> (WorkCandidateOrResolvedWork, ScanDiagnostic) {
         let mut diagnostic = ScanDiagnostic {
-            target: None,
             reason: "unavailable_executable",
-            evidence: Vec::new(),
-            game_data: None,
-            installation_root: None,
-            launch_candidates: Vec::new(),
-            attributes: Vec::new(),
+            ..Default::default()
         };
-        let result = self.identify(candidate, &mut diagnostic, options);
+        let result = self.identify(candidate, &mut diagnostic, options, true);
         (result, diagnostic)
     }
 
@@ -111,11 +106,14 @@ impl HeuristicMetadataExtractor {
         candidate: WorkCandidate,
         diagnostic: &mut ScanDiagnostic,
         options: ScanExperimentOptions,
+        record_details: bool,
     ) -> WorkCandidateOrResolvedWork {
         let Some(mut metadata) = self.metadata.read(&candidate).ok().flatten() else {
             return WorkCandidateOrResolvedWork::Candidate(candidate);
         };
-        diagnostic.target = Some(metadata.target.clone());
+        if record_details {
+            diagnostic.target = Some(metadata.target.clone());
+        }
         if options.filter_helpers
             && (experiment_helper(&candidate.path) || experiment_helper(&metadata.target))
         {
@@ -139,8 +137,8 @@ impl HeuristicMetadataExtractor {
             diagnostic.reason = "system_program";
             return WorkCandidateOrResolvedWork::Candidate(candidate);
         }
-        let mut installation = metadata.installation.clone();
-        if let Some(install) = &installation {
+        let mut installation = metadata.installation.take();
+        if let Some(install) = installation.as_ref().filter(|_| record_details) {
             diagnostic.game_data = Some(install.evidence.clone());
             diagnostic.installation_root = Some(install.root.clone());
             diagnostic.launch_candidates = install.launch_candidates.clone();
@@ -160,14 +158,19 @@ impl HeuristicMetadataExtractor {
             ""
         };
         let excluded = |name: &str| {
-            installation::is_helper(name)
+            if name.is_empty() {
+                return false;
+            }
+            if installation::is_helper(name)
                 || INSTALL_HELPER_NAMES.iter().any(|n| {
                     name.eq_ignore_ascii_case(n)
                         || name.eq_ignore_ascii_case(n.trim_end_matches(".exe"))
                 })
-                || NOT_GAME_TERMS
-                    .iter()
-                    .any(|term| normalize(name).contains(term))
+            {
+                return true;
+            }
+            let normalized = normalize(name);
+            NOT_GAME_TERMS.iter().any(|term| normalized.contains(term))
         };
         let helper =
             excluded(filename) || excluded(shortcut) || excluded(&metadata.file_description);
@@ -189,51 +192,49 @@ impl HeuristicMetadataExtractor {
                 .arguments
                 .trim()
                 .eq_ignore_ascii_case("/FROM=startmenu");
-        let shortcut_matches = self.matcher.find_scan_candidates(&clean_shortcut(shortcut));
-        let menu_title_matches = [
-            metadata.product_name.as_str(),
-            metadata.file_description.as_str(),
-        ]
-        .iter()
-        .any(|name| {
-            self.matcher
-                .find_scan_candidates(&clean_metadata(name))
-                .iter()
-                .any(|(game, score)| {
-                    *score >= 1.0
-                        && shortcut_matches
-                            .iter()
-                            .any(|(other, confidence)| other.id == game.id && *confidence >= 1.0)
-                })
-        });
-        if !helper
-            && candidate.kind == CandidateKind::Shortcut
-            && !has_arguments
-            && shortcut_matches.iter().any(|(_, score)| *score >= 1.0)
-        {
-            if let Some(install) = &mut installation {
-                if install.launch_candidates.contains(&metadata.target) {
-                    install.launch_candidates = vec![metadata.target.clone()];
-                }
-            }
-        }
-        // 正式名のリンクが、同じ作品名の起動メニューを指す場合は引数を含めて保全する。
-        // 任意の引数や他のファイルを開く指定を、別のEXEに引き継がない。
-        if !helper
-            && candidate.kind == CandidateKind::Shortcut
-            && safe_menu_arguments
-            && menu_title_matches
+        // リンク名と起動メニューの一致は、データ構成が判明した場合だけ選択に影響する。
+        let shortcut_matches =
+            if installation.is_some() && !shortcut.is_empty() && safe_menu_arguments {
+                self.matcher.find_scan_candidates(&clean_shortcut(shortcut))
+            } else {
+                Vec::new()
+            };
+        let exact_shortcut = shortcut_matches.iter().any(|(_, score)| *score >= 1.0);
+        let is_menu = exact_shortcut
             && installation::is_menu(
-                metadata
+                &metadata
                     .target
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or("")
-                    .to_lowercase()
-                    .as_str(),
-            )
-        {
-            if let Some(install) = &mut installation {
+                    .to_lowercase(),
+            );
+        let menu_title_matches = exact_shortcut
+            && (has_arguments || is_menu)
+            && [
+                metadata.product_name.as_str(),
+                metadata.file_description.as_str(),
+            ]
+            .into_iter()
+            .any(|name| {
+                self.matcher
+                    .find_scan_candidates(&clean_metadata(name))
+                    .iter()
+                    .any(|(game, score)| {
+                        *score >= 1.0
+                            && shortcut_matches.iter().any(|(other, confidence)| {
+                                other.id == game.id && *confidence >= 1.0
+                            })
+                    })
+            });
+        // 正式名のリンクと起動メニューが一致するときだけメニューの引数を保全する。
+        // 任意の引数や他のファイルを開く指定を、別の EXE に引き継がない。
+        if let Some(install) = &mut installation {
+            if !helper
+                && exact_shortcut
+                && ((!has_arguments && install.launch_candidates.contains(&metadata.target))
+                    || (menu_title_matches && is_menu))
+            {
                 install.launch_candidates = vec![metadata.target.clone()];
             }
         }
@@ -253,9 +254,11 @@ impl HeuristicMetadataExtractor {
                 }
             }
         }
-        diagnostic.target = Some(metadata.target.clone());
-        if let Some(install) = &installation {
-            diagnostic.launch_candidates = install.launch_candidates.clone();
+        if record_details {
+            diagnostic.target = Some(metadata.target.clone());
+            if let Some(install) = &installation {
+                diagnostic.launch_candidates = install.launch_candidates.clone();
+            }
         }
         let stem = metadata
             .target
@@ -338,20 +341,25 @@ impl HeuristicMetadataExtractor {
                 continue;
             }
             let (clean, attributes) = domain::game_matcher::split_installation_annotations(&query);
-            diagnostic.attributes.extend(attributes);
+            if record_details {
+                diagnostic.attributes.extend(attributes);
+            }
             let mut matches = self.matcher.find_scan_candidates(&clean);
             if options.fuzzy && matches.is_empty() {
                 matches = self.matcher.find_candidates(std::slice::from_ref(&clean));
             }
             matched_directory |= source == 8 && !matches.is_empty();
-            diagnostic.evidence.push(MatchEvidence {
-                source: label,
-                query: query.clone(),
-                candidates: matches
-                    .iter()
-                    .map(|(g, _)| (g.id, g.gamename.clone()))
-                    .collect(),
-            });
+            // 通常の登録で必要なのは、版や続編の矛盾を調べるための未一致の名前だけ。
+            if record_details || matches.is_empty() {
+                diagnostic.evidence.push(MatchEvidence {
+                    source: label,
+                    query,
+                    candidates: matches
+                        .iter()
+                        .map(|(g, _)| (g.id, g.gamename.clone()))
+                        .collect(),
+                });
+            }
             if !matches.is_empty() {
                 found.push((source, matches));
             }
@@ -389,12 +397,6 @@ impl HeuristicMetadataExtractor {
                 })
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| stem.to_owned())
-        };
-        let fallback_title = local_title();
-        let title = if catalog.len() == 1 {
-            catalog[0].gamename.clone()
-        } else {
-            fallback_title.clone()
         };
         diagnostic.reason = if ranked.agreeing_ids == 0 && !catalog.is_empty() {
             "conflicting_evidence"
@@ -455,6 +457,7 @@ impl HeuristicMetadataExtractor {
                 return WorkCandidateOrResolvedWork::Resolved(work);
             }
         }
+        let fallback_title = local_title();
         match installation {
             Some(install) => {
                 // カタログが曖昧でも、既に検証できた起動先を取り込みに使う。
@@ -480,12 +483,14 @@ impl HeuristicMetadataExtractor {
                 }
                 WorkCandidateOrResolvedWork::Recognized(domain::scan::RecognizedWork {
                     candidate,
-                    title: if diagnostic.reason == "conflicting_evidence"
-                        || diagnostic.reason == "conflicting_title_variant"
-                    {
-                        fallback_title
+                    title: if catalog.len() == 1
+                        && !matches!(
+                            diagnostic.reason,
+                            "conflicting_evidence" | "conflicting_title_variant"
+                        ) {
+                        catalog[0].gamename.clone()
                     } else {
-                        title
+                        fallback_title
                     },
                     root: install.root,
                     catalog_candidates: ranked
@@ -604,15 +609,16 @@ fn clean_shortcut(name: &str) -> String {
 }
 
 impl MetadataExtractor for HeuristicMetadataExtractor {
-    fn launch_target(&self, candidate: &WorkCandidate) -> Option<std::path::PathBuf> {
-        self.metadata
-            .read(candidate)
-            .ok()
-            .flatten()
-            .map(|m| m.target)
+    fn launch_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<std::path::PathBuf>> {
+        self.metadata.read_targets(candidates)
     }
     fn enrich(&self, candidate: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork> {
-        Ok(self.diagnose(candidate).0)
+        Ok(self.identify(
+            candidate,
+            &mut ScanDiagnostic::default(),
+            ScanExperimentOptions::default(),
+            false,
+        ))
     }
 }
 

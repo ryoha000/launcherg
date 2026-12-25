@@ -10,7 +10,7 @@ use infrastructure::{
     heuristic_duplicate_resolver::HeuristicDuplicateResolver,
     heuristic_metadata_extractor::HeuristicMetadataExtractor,
     sqliterepository::sqliterepository::SqliteRepositoryManager, windowsimpl::windows::Windows,
-    work_linker::WorkLinkerImpl, work_registration::WorkRegistrationServiceImpl,
+    work_registration::WorkRegistrationServiceImpl,
 };
 use sqlx::{sqlite::SqliteConnectOptions, SqlitePool};
 use std::{
@@ -133,11 +133,6 @@ async fn main() -> anyhow::Result<()> {
             extractor,
             Arc::new(HeuristicDuplicateResolver),
             resolver.clone(),
-            Arc::new(WorkLinkerImpl::new(
-                manager.clone(),
-                resolver.clone(),
-                windows.clone(),
-            )),
             Arc::new(WorkRegistrationServiceImpl::new(manager, resolver, windows)),
         );
         pipeline.start(vec![], false).await?;

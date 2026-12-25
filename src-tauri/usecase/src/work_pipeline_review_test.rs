@@ -1,12 +1,11 @@
 use super::*;
 use crate::repositorymock::{TestRepositories, TestRepositoryManager};
 use domain::{
-    repository::works::LocalWorkRegistration,
     scan::{MockDuplicateResolver, MockFileSystem, MockMetadataExtractor, RecognizedWork},
     service::{
-        save_path_resolver::DirsSavePathResolver, work_linker::MockWorkLinker,
-        work_registration::MockWorkRegistrationService,
+        save_path_resolver::DirsSavePathResolver, work_registration::MockWorkRegistrationService,
     },
+    StrId,
 };
 use std::{path::PathBuf, sync::Mutex};
 
@@ -16,6 +15,85 @@ impl PubSubService for Events {
     fn notify(&self, event: PubSubEvent) -> anyhow::Result<()> {
         self.0.lock().unwrap().push(event);
         Ok(())
+    }
+}
+
+#[test]
+fn first_match_複数の条件に一致する場合も一覧順で最初の登録を優先する() {
+    struct Case {
+        source: &'static str,
+        root: Option<&'static str>,
+        target: Option<&'static str>,
+        expected: Option<i32>,
+    }
+    let mut extractor = MockMetadataExtractor::new();
+    extractor.expect_launch_targets().returning(|items| {
+        items
+            .iter()
+            .map(|candidate| {
+                if candidate.path.ends_with("first.lnk") {
+                    Some(r"C:\game\A\one.exe".into())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    });
+    let records = [
+        r"C:\game\first.lnk",
+        r"C:\game\second.lnk",
+        r"C:\game\A",
+        r"C:\game\B",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(id, path)| LocalWorkRegistration {
+        work_id: StrId::new(id.to_string()),
+        title: "作品".into(),
+        egs_id: Some(id as i32),
+        path: path.into(),
+    })
+    .collect();
+    let index = RegistrationIndex::build(records, &extractor);
+
+    for case in [
+        Case {
+            source: "C:/Game/Second.LNK",
+            root: Some("C:/game/A/"),
+            target: None,
+            expected: Some(0),
+        },
+        Case {
+            source: "C:/Game/Second.LNK",
+            root: None,
+            target: None,
+            expected: Some(1),
+        },
+        Case {
+            source: "",
+            root: Some("C:/game/B"),
+            target: None,
+            expected: Some(3),
+        },
+        Case {
+            source: "",
+            root: None,
+            target: Some("C:/game/A/one.exe"),
+            expected: Some(0),
+        },
+        Case {
+            source: "",
+            root: None,
+            target: None,
+            expected: None,
+        },
+    ] {
+        let result = index.first_match(
+            &local_path_key(case.source.as_ref()),
+            case.root.map(|p| local_path_key(p.as_ref())).as_deref(),
+            case.target.map(|p| local_path_key(p.as_ref())).as_deref(),
+        );
+        assert_eq!(result.and_then(|(record, _)| record.egs_id), case.expected);
     }
 }
 
@@ -84,9 +162,9 @@ async fn protect_existing_registrations_同じ保存先の別作品と既存起�
             });
         let mut extractor = MockMetadataExtractor::new();
         extractor
-            .expect_launch_target()
+            .expect_launch_targets()
             .times(1)
-            .returning(|_| Some(r"C:\game\A\Main.exe".into()));
+            .returning(|_| vec![Some(r"C:\game\A\Main.exe".into())]);
         let events = Events::default();
         let uc = WorkPipelineUseCase::new(
             Arc::new(TestRepositoryManager::new(repos)),
@@ -95,7 +173,6 @@ async fn protect_existing_registrations_同じ保存先の別作品と既存起�
             Arc::new(extractor),
             Arc::new(MockDuplicateResolver::new()),
             Arc::new(DirsSavePathResolver::default()),
-            Arc::new(MockWorkLinker::new()),
             Arc::new(MockWorkRegistrationService::new()),
         );
         let root = PathBuf::from(case.root);
@@ -154,7 +231,6 @@ async fn enrich_本体認識済みの確認待ちを通知して探索済みキ�
             Arc::new(extractor),
             Arc::new(MockDuplicateResolver::new()),
             Arc::new(DirsSavePathResolver::default()),
-            Arc::new(MockWorkLinker::new()),
             Arc::new(MockWorkRegistrationService::new()),
         );
         let (resolved, explored, count) = uc
@@ -181,7 +257,6 @@ async fn persist_作品情報がない候補は登録処理に渡さない() {
         Arc::new(MockMetadataExtractor::new()),
         Arc::new(MockDuplicateResolver::new()),
         Arc::new(DirsSavePathResolver::default()),
-        Arc::new(MockWorkLinker::new()),
         Arc::new(registrar),
     );
     let mut work = ResolvedWork::new(
@@ -192,4 +267,60 @@ async fn persist_作品情報がない候補は登録処理に渡さない() {
     );
     work.egs_id = None;
     assert!(uc.persist(&[work]).await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "task bench:tauri:scan で明示的に実行する"]
+async fn bench_scan_登録千件と新規候補千件の衝突を判定する() {
+    let repos = TestRepositories::default();
+    repos
+        .work
+        .lock()
+        .await
+        .expect_list_local_registrations()
+        .returning(|| {
+            Box::pin(async {
+                Ok((0..1000)
+                    .map(|i| LocalWorkRegistration {
+                        work_id: StrId::new(i.to_string()),
+                        title: format!("登録済み作品{i}"),
+                        egs_id: Some(i),
+                        path: format!(r"C:\既存\作品{i}\Main.exe"),
+                    })
+                    .collect())
+            })
+        });
+    let mut extractor = MockMetadataExtractor::new();
+    extractor
+        .expect_launch_targets()
+        .returning(|items| items.iter().map(|c| Some(c.path.clone())).collect());
+    let uc = WorkPipelineUseCase::new(
+        Arc::new(TestRepositoryManager::new(repos)),
+        Events::default(),
+        Arc::new(MockFileSystem::new()),
+        Arc::new(extractor),
+        Arc::new(MockDuplicateResolver::new()),
+        Arc::new(DirsSavePathResolver::default()),
+        Arc::new(MockWorkRegistrationService::new()),
+    );
+    for _ in 0..5 {
+        let items = (1000..2000)
+            .map(|i| {
+                let path = PathBuf::from(format!(r"D:\新規\作品{i}\Main.exe"));
+                let mut work = ResolvedWork::new(
+                    WorkCandidate::new(path.clone(), CandidateKind::Exe),
+                    format!("新規作品{i}"),
+                    i,
+                    1.0,
+                );
+                work.launch_target = Some(path);
+                work
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let (accepted, retry) = uc.protect_existing_registrations(items).await.unwrap();
+        assert_eq!(accepted.len(), 1000);
+        assert!(retry.is_empty());
+        println!("protect_1000x1000={:?}", start.elapsed());
+    }
 }
