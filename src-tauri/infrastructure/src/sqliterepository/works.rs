@@ -977,22 +977,32 @@ impl WorkLinkPendingExeRepository
         Ok(rows.into_iter().map(|r| r.into()).collect())
     }
 
-    async fn delete(
-        &mut self,
-        id: domain::Id<domain::work_link_pending_exe::WorkLinkPendingExe>,
-    ) -> anyhow::Result<()> {
-        let idv = id.value as i64;
-        self.executor
-            .with_conn(|conn| {
-                Box::pin(async move {
-                    sqlx::query(r#"DELETE FROM work_link_pending_exe WHERE id = ?"#)
-                        .bind(idv)
-                        .execute(conn)
-                        .await?;
-                    Ok(())
-                })
+    async fn complete_links(&mut self, links: Vec<NewWorkLnk>) -> anyhow::Result<()> {
+        if links.is_empty() {
+            return Ok(());
+        }
+        let rows: Vec<_> = links
+            .into_iter()
+            .map(|row| (row.work_id.value, row.lnk_path))
+            .collect();
+        let values = serde_json::to_string(&rows)?;
+        self.executor.with_conn(|conn| {
+            Box::pin(async move {
+                // 旧版の移行中に別の登録が先に完了した場合、その起動先を保持する。
+                sqlx::query(
+                    "INSERT INTO work_lnks (work_id, lnk_path)
+                     SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]')
+                     FROM json_each(?)
+                     WHERE json_extract(value, '$[0]') IN (SELECT work_id FROM work_link_pending_exe)
+                       AND NOT EXISTS (SELECT 1 FROM work_lnks WHERE work_id = json_extract(value, '$[0]'))",
+                ).bind(&values).execute(&mut **conn).await?;
+                sqlx::query(
+                    "DELETE FROM work_link_pending_exe
+                     WHERE work_id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))"
+                ).bind(values).execute(conn).await?;
+                Ok(())
             })
-            .await
+        }).await
     }
 }
 

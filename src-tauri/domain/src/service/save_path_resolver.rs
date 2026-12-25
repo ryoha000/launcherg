@@ -108,13 +108,9 @@ pub trait SavePathResolver {
 
     fn lnk_new_path(&self, work_id: &str) -> String {
         let dir = PathBuf::from(self.lnks_dir());
-        dir.join(format!(
-            "{}-{}.lnk",
-            work_id,
-            uuid::Uuid::new_v4().to_string()
-        ))
-        .to_string_lossy()
-        .to_string()
+        dir.join(format!("{}-{}.lnk", work_id, uuid::Uuid::new_v4()))
+            .to_string_lossy()
+            .to_string()
     }
 
     // Generate screenshot file path with name-timestamp under screenshots dir (directory ensured)

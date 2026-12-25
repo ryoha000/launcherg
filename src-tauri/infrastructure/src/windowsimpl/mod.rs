@@ -1,3 +1,4 @@
+pub(crate) mod com;
 pub mod process;
 mod screenshot;
 pub mod shell_link;

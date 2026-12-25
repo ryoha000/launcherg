@@ -674,11 +674,15 @@ impl domain::work_link_pending_exe::WorkLinkPendingExeRepository for TestReposit
     ) -> anyhow::Result<Vec<domain::work_link_pending_exe::WorkLinkPendingExe>> {
         self.work_link_pending_exe.lock().await.list_all().await
     }
-    async fn delete(
+    async fn complete_links(
         &mut self,
-        id: domain::Id<domain::work_link_pending_exe::WorkLinkPendingExe>,
+        links: Vec<domain::repository::work_lnk::NewWorkLnk>,
     ) -> anyhow::Result<()> {
-        self.work_link_pending_exe.lock().await.delete(id).await
+        self.work_link_pending_exe
+            .lock()
+            .await
+            .complete_links(links)
+            .await
     }
 }
 

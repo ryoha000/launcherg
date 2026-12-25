@@ -84,3 +84,82 @@ async fn work_lnk_crud_一連の操作() {
     assert_eq!(list_after_delete.len(), 1);
     assert_eq!(list_after_delete[0].lnk_path, "C:/games/test2.lnk");
 }
+
+#[tokio::test]
+async fn complete_links_移行待ちだけに登録し衝突時は全件を再試行できる() {
+    use crate::sqliterepository::sqliterepository::SqliteRepositoryManager;
+    use domain::{
+        repository::manager::RepositoryManager,
+        work_link_pending_exe::WorkLinkPendingExeRepository, StrId,
+    };
+    use std::sync::Arc;
+    let db = TestDatabase::new().await.unwrap();
+    let manager = SqliteRepositoryManager::new(Arc::new(db.pool.clone()));
+    for statement in [
+        "INSERT INTO works(id,title) VALUES ('a','A'),('b','B'),('c','C'),('d','D')",
+        "INSERT INTO work_link_pending_exe(work_id,exe_path) VALUES ('a','a.exe'),('b','b.exe'),('c','c.exe')",
+        "INSERT INTO work_lnks(work_id, lnk_path) VALUES ('c','keep.lnk')",
+    ] {
+        sqlx::query(statement).execute(&db.pool).await.unwrap();
+    }
+    let link = |id: &str, path: &str| NewWorkLnk {
+        work_id: StrId::new(id.into()),
+        lnk_path: path.into(),
+    };
+    struct Case {
+        links: Vec<NewWorkLnk>,
+        ok: bool,
+        pending: usize,
+        paths: Vec<&'static str>,
+    }
+    for case in [
+        Case {
+            links: vec![],
+            ok: true,
+            pending: 3,
+            paths: vec!["keep.lnk"],
+        },
+        Case {
+            links: vec![link("a", "a.lnk"), link("b", "keep.lnk")],
+            ok: false,
+            pending: 3,
+            paths: vec!["keep.lnk"],
+        },
+        Case {
+            links: vec![link("a", "a.lnk"), link("c", "c.lnk"), link("d", "d.lnk")],
+            ok: true,
+            pending: 1,
+            paths: vec!["keep.lnk", "a.lnk"],
+        },
+        Case {
+            links: vec![link("a", "a2.lnk"), link("b", "b.lnk")],
+            ok: true,
+            pending: 0,
+            paths: vec!["keep.lnk", "a.lnk", "b.lnk"],
+        },
+    ] {
+        let result = manager
+            .run_in_transaction(move |repos| {
+                Box::pin(async move {
+                    repos
+                        .work_link_pending_exe()
+                        .complete_links(case.links)
+                        .await
+                })
+            })
+            .await;
+        assert_eq!(result.is_ok(), case.ok);
+        let pending = db
+            .sqlite_repository()
+            .work_link_pending_exe()
+            .list_all()
+            .await
+            .unwrap();
+        let paths: Vec<String> = sqlx::query_scalar("SELECT lnk_path FROM work_lnks ORDER BY id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(pending.len(), case.pending);
+        assert_eq!(paths, case.paths);
+    }
+}

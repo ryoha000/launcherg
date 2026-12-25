@@ -622,11 +622,15 @@ impl crate::work_link_pending_exe::WorkLinkPendingExeRepository for TestReposito
     ) -> anyhow::Result<Vec<crate::work_link_pending_exe::WorkLinkPendingExe>> {
         self.work_link_pending_exe.lock().await.list_all().await
     }
-    async fn delete(
+    async fn complete_links(
         &mut self,
-        id: crate::Id<crate::work_link_pending_exe::WorkLinkPendingExe>,
+        links: Vec<crate::repository::work_lnk::NewWorkLnk>,
     ) -> anyhow::Result<()> {
-        self.work_link_pending_exe.lock().await.delete(id).await
+        self.work_link_pending_exe
+            .lock()
+            .await
+            .complete_links(links)
+            .await
     }
 }
 

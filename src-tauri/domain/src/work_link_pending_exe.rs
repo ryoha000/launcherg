@@ -13,6 +13,9 @@ pub struct WorkLinkPendingExe {
 pub trait WorkLinkPendingExeRepository {
     /// すべての pending exe レコードを取得
     async fn list_all(&mut self) -> Result<Vec<WorkLinkPendingExe>>;
-    /// レコードを削除
-    async fn delete(&mut self, id: Id<WorkLinkPendingExe>) -> Result<()>;
+    /// 移行待ちの作品だけにリンクを登録し、同じトランザクションで移行待ちを解消する。
+    async fn complete_links(
+        &mut self,
+        links: Vec<crate::repository::work_lnk::NewWorkLnk>,
+    ) -> Result<()>;
 }

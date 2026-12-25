@@ -11,7 +11,7 @@ use domain::repository::{work_lnk::WorkLnkRepository as _, RepositoriesExt};
 use domain::scan::CandidateKind;
 use domain::service::save_path_resolver::SavePathResolver;
 use domain::service::work_linker::{WorkLinkTask, WorkLinker};
-use domain::windows::shell_link::{CreateShortcutRequest, ShellLink as _};
+use domain::windows::shell_link::CreateShortcutRequest;
 use domain::windows::WindowsExt;
 
 pub struct WorkLinkerImpl<M, R, W>
@@ -42,12 +42,56 @@ where
     }
 }
 
-#[derive(Clone)]
-struct PreparedTask {
-    work_id: domain::StrId<domain::works::Work>,
-    kind: CandidateKind,
-    src: String,
-    dst: String,
+fn create_link_files(
+    tasks: Vec<WorkLinkTask>,
+    resolver: &dyn SavePathResolver,
+    shell: &impl domain::windows::shell_link::ShellLink,
+) -> Result<Vec<NewWorkLnk>> {
+    let mut seen = HashSet::new();
+    let mut directories = HashSet::new();
+    let mut shortcuts = Vec::new();
+    let mut executables = Vec::new();
+    let mut requests = Vec::new();
+    for task in tasks {
+        if !matches!(task.kind, CandidateKind::Exe | CandidateKind::Shortcut)
+            || !seen.insert(task.work_id.value.clone())
+        {
+            continue;
+        }
+        let path = resolver.lnk_new_path(&task.work_id.value);
+        if let Some(parent) = Path::new(&path).parent() {
+            if directories.insert(parent.to_owned()) {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let link = NewWorkLnk {
+            work_id: task.work_id,
+            lnk_path: path,
+        };
+        match task.kind {
+            CandidateKind::Shortcut => {
+                if std::fs::copy(&task.src, &link.lnk_path).is_ok() {
+                    shortcuts.push(link);
+                }
+            }
+            CandidateKind::Exe => {
+                requests.push(CreateShortcutRequest {
+                    target_path: task.src.display().to_string(),
+                    dest_lnk_path: link.lnk_path.clone(),
+                    working_dir: task.src.parent().map(|p| p.display().to_string()),
+                    arguments: None,
+                    icon_path: None,
+                });
+                executables.push(link);
+            }
+            _ => {}
+        }
+    }
+    if !requests.is_empty() {
+        shell.create_bulk(requests)?;
+        shortcuts.extend(executables);
+    }
+    Ok(shortcuts)
 }
 
 impl<M, R, W> WorkLinker for WorkLinkerImpl<M, R, W>
@@ -56,100 +100,39 @@ where
     R: RepositoriesExt + Send + Sync + 'static,
     W: WindowsExt + Send + Sync + 'static,
 {
-    async fn ensure_links(&self, tasks: Vec<WorkLinkTask>) -> Result<()> {
-        // 入力が空なら何もしない
+    async fn create_links(&self, tasks: Vec<WorkLinkTask>) -> Result<Vec<NewWorkLnk>> {
         if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let windows = self.windows.clone();
+        let resolver = self.resolver.clone();
+        tokio::task::spawn_blocking(move || {
+            create_link_files(tasks, resolver.as_ref(), windows.shell_link())
+        })
+        .await?
+    }
+
+    async fn ensure_links(&self, tasks: Vec<WorkLinkTask>) -> Result<()> {
+        let links = self.create_links(tasks).await?;
+        if links.is_empty() {
             return Ok(());
         }
-
-        // 事前整形: 対象種別のみ抽出し、work_id ごとに一意化してリンク先を決定
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut prepared: Vec<PreparedTask> = Vec::new();
-        for task in tasks.into_iter() {
-            if !matches!(task.kind, CandidateKind::Exe | CandidateKind::Shortcut) {
-                continue;
-            }
-            if seen.insert(task.work_id.value.clone()) {
-                let dst = self.resolver.lnk_new_path(&task.work_id.value);
-                prepared.push(PreparedTask {
-                    work_id: task.work_id,
-                    kind: task.kind,
-                    src: task.src.to_string_lossy().to_string(),
-                    dst,
-                });
-            }
-        }
-        // 対象が無ければ終了
-        if prepared.is_empty() {
-            return Ok(());
-        }
-
-        // リンク作成: Exe は作成リクエストを蓄積、Shortcut はコピーして登録候補に追加
-        let mut exe_reqs: Vec<CreateShortcutRequest> = Vec::new();
-        let mut to_insert: Vec<(domain::StrId<domain::works::Work>, String)> = Vec::new();
-        for task in prepared.iter() {
-            if let Some(parent) = Path::new(&task.dst).parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            match task.kind {
-                CandidateKind::Shortcut => {
-                    if std::fs::copy(&task.src, &task.dst).is_ok() {
-                        to_insert.push((task.work_id.clone(), task.dst.clone()));
-                    }
-                }
-                CandidateKind::Exe => {
-                    let working_dir = Path::new(&task.src)
-                        .parent()
-                        .map(|p| p.display().to_string());
-                    exe_reqs.push(CreateShortcutRequest {
-                        target_path: task.src.clone(),
-                        dest_lnk_path: task.dst.clone(),
-                        working_dir,
-                        arguments: None,
-                        icon_path: None,
-                    });
-                }
-                _ => {}
-            }
-        }
-
-        // Exe の .lnk を一括作成し、作成結果を登録候補に追加
-        if !exe_reqs.is_empty() {
-            self.windows.shell_link().create_bulk(exe_reqs)?;
-            for task in prepared
-                .iter()
-                .filter(|t| matches!(t.kind, CandidateKind::Exe))
-            {
-                to_insert.push((task.work_id.clone(), task.dst.clone()));
-            }
-        }
-
-        // 作成できたものが無ければ DB 登録は不要
-        if to_insert.is_empty() {
-            return Ok(());
-        }
-
-        // DB 登録: 作成済みリンクのパスを work_lnk に保存（トランザクション）
         self.manager
-            .run_in_transaction(|repos| {
-                let records = to_insert.clone();
+            .run_in_transaction(move |repos| {
                 Box::pin(async move {
                     let mut repo = repos.work_lnk();
-                    for (work_id, path) in records.into_iter() {
-                        repo.insert(&NewWorkLnk {
-                            work_id,
-                            lnk_path: path,
-                        })
-                        .await?;
+                    for link in links {
+                        repo.insert(&link).await?;
                     }
-                    Ok::<_, anyhow::Error>(())
+                    Ok(())
                 })
             })
-            .await?;
-
-        Ok(())
+            .await
     }
 }
+
+#[cfg(test)]
+mod pending_test;
 
 #[cfg(test)]
 mod tests {
