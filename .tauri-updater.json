@@ -1,7 +1,13 @@
 {
-  "pub_date": "2024-03-16T16:52:07Z",
-  "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSRHRFSWpKWGJTaDVOVFdPekFvU0tBUXh6NmFIM3gya1cwWkcrMHBLekVpbktZcXdFa3hyMGNZQUtWS0Q0cVlPOXN2UXluSDU5TWR5akpKcDRoMnJEZms5R25BZjY5V3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzEwNjA3OTI0CWZpbGU6TGF1bmNoZXJnXzAuMy4zX3g2NF9qYS1KUC5tc2kuemlwCm92b2Z3S21STnJDTklrOXVmL0hvR2NWbEVaQ3pJcGNreXIzNitWQzdFQ0ZXMWxyNWx4WFVDZzFQQU0rWHozUGhXZ29XM1dpbnVuQlZWQThiU0o3R0FBPT0K",
-  "url": "https://github.com/ryoha000/launcherg/releases/download/0.3.3/Launcherg_0.3.3_x64_ja-JP.msi.zip",
-  "notes": "See the assets to download this version and install.",
-  "version": "0.3.3"
+  "version": "0.4.3",
+  "notes": "DMM・DLsite の購入作品を取り込めるようになりました。作品一覧の表示と検索も高速化しました。\r\n「はい」を選ぶと、登録済みの作品とプレイ履歴を引き継いで更新します。",
+  "pub_date": "2026-12-26T19:18:24.000Z",
+  "url": "https://github.com/ryoha000/launcherg/releases/download/0.4.3/Launcherg_0.4.3_x64_ja-JP.msi.zip",
+  "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSRHRFSWpKWGJTaDl2VkpPRi9FTXJzajFINVN1Z1A0eHdNQnB1T3NVS3dIUFdaSGJWQU9lS0syVWxQKzhoVTlsRmdYbUloUFhTa2tyNHJ0bDZxbE95Q1VJYXkvY1d2WUFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzEyNTAyCWZpbGU6TGF1bmNoZXJnXzAuNC4zX3g2NF9qYS1KUC5tc2kuemlwCmxsSTV2YzRqUU9PcGdnWkNqdmxGeGtJK0xtcWtIdG02NWxIeldhVTgrSW9yUkk0RTVQcHZnTHh1T0JnclpvQUxEWlI4QkcySmxjWTBEcU5XMUJXZENBPT0K",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://github.com/ryoha000/launcherg/releases/download/0.4.3/Launcherg_0.4.3_x64_ja-JP.msi.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSRHRFSWpKWGJTaDl2VkpPRi9FTXJzajFINVN1Z1A0eHdNQnB1T3NVS3dIUFdaSGJWQU9lS0syVWxQKzhoVTlsRmdYbUloUFhTa2tyNHJ0bDZxbE95Q1VJYXkvY1d2WUFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzEyNTAyCWZpbGU6TGF1bmNoZXJnXzAuNC4zX3g2NF9qYS1KUC5tc2kuemlwCmxsSTV2YzRqUU9PcGdnWkNqdmxGeGtJK0xtcWtIdG02NWxIeldhVTgrSW9yUkk0RTVQcHZnTHh1T0JnclpvQUxEWlI4QkcySmxjWTBEcU5XMUJXZENBPT0K"
+    }
+  }
 }
