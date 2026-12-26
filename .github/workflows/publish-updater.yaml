@@ -1,0 +1,34 @@
+name: Publish Windows update
+
+on:
+  release:
+    types: [published, released]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-windows-update
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'ryoha000/launcherg' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify public release assets and update the feed
+        run: node scripts/publish-updater.mjs
+      - name: Publish to existing clients
+        run: |
+          git diff --quiet -- .tauri-updater.json && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- .tauri-updater.json
+          git commit -m "Publish Launcherg update $(jq -r .version .tauri-updater.json)"
+          git push origin HEAD:main

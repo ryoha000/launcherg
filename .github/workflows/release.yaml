@@ -43,7 +43,10 @@ jobs:
           npm ci
           pnpm --dir browser-extension install --frozen-lockfile
       - name: Validate release version
-        run: node scripts/check-release-version.mjs
+        run: |
+          node scripts/check-release-version.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test scripts/tests/updater.test.mjs
       - name: Validate frontend production assets
         run: npm run build
       - name: Build bundled integration resources
@@ -70,9 +73,10 @@ jobs:
           } else {
             node scripts/collect-release-artifacts.mjs --require-signature
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $releaseVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           Compress-Archive -Path browser-extension/dist/* -DestinationPath "release-artifacts/launcherg-extension-$releaseVersion.zip" -Force
-          Copy-Item docs/releases/0.4.0.md release-artifacts/RELEASE-NOTES.md
+          Copy-Item "docs/releases/$releaseVersion.md" release-artifacts/RELEASE-NOTES.md
       - uses: actions/upload-artifact@v4
         with:
           name: launcherg-windows-${{ github.sha }}

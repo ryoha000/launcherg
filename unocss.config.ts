@@ -1,3 +1,4 @@
+import process from 'node:process'
 import extractorSvelte from '@unocss/extractor-svelte'
 import presetAttributify from '@unocss/preset-attributify'
 import presetIcons from '@unocss/preset-icons'
@@ -18,6 +19,9 @@ export default defineConfig({
     presetWind(),
     presetIcons(),
     presetWebFonts({
+      // UI テストは Google Fonts の通信に依存させない。
+      provider: process.env.LAUNCHERG_UI_TEST ? 'none' : 'google',
+      timeouts: { failure: 30_000 },
       fonts: {
         sans: [
           // ローカル版がない場合だけ、3種類の太さを含む可変フォントを使う。

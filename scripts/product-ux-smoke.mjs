@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 
+process.env.LAUNCHERG_UI_TEST = '1'
 const vite = process.env.LAUNCHERG_UI_ORIGIN ? null : await createServer({ server: { host: '127.0.0.1', port: 0, strictPort: false }, logLevel: 'error' })
 await vite?.listen()
 const origin = process.env.LAUNCHERG_UI_ORIGIN || 'http://127.0.0.1:' + vite.httpServer.address().port

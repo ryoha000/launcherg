@@ -41,6 +41,11 @@ fn main() {
         }));
     }
 
+    #[cfg(windows)]
+    if !cfg!(debug_assertions) {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_http::init())
@@ -111,6 +116,11 @@ fn main() {
                 if let Err(err) = app.deep_link().register_all() {
                     log::error!("failed to register deep link schemes: {err}");
                 }
+            }
+
+            #[cfg(windows)]
+            if !cfg!(debug_assertions) {
+                interface::updater::check_on_startup(app.handle().clone());
             }
 
             Ok(())
