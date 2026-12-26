@@ -16,7 +16,7 @@
     <button
       onclick={close}
       class='i-iconoir-cancel ml-auto h-5 w-5 color-text-tertiary transition-all hover:color-text-primary'
-      aria-label='Close options'
+      aria-label='インストール元の選択を閉じる'
     ></button>
   </div>
   {#each options as option}

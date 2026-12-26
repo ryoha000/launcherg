@@ -25,9 +25,10 @@
     <Button text='ゲームを追加' onclick={() => gameAdd.set({})} />
   </section>
   <section class='space-y-3'>
-    <h2 class='text-h3 font-medium'>インストールが進まないとき</h2>
-    <p class='text-(body2 text-secondary)'>ダウンロードに使っているブラウザで、ログインや確認が求められていないか確認してください。インストールに失敗した場合は、「インストール状況」の「再試行」からやり直せます。</p>
-    <Button text='インストール状況を確認' onclick={() => showInstallations.set(true)} />
+    <h2 class='text-h3 font-medium'>インストールの確認</h2>
+    <p class='text-(body2 text-secondary)'>進み具合は作品画面と右上の件数から確認できます。「ブラウザで確認」と表示されたら、ダウンロードに使ったブラウザで Ctrl + J を押し、対象ファイルの警告を確認してください。</p>
+    <p class='text-(body2 text-secondary)'>インストールに失敗したゲームは、ここから再試行できます。「あとで」を選んだゲームは履歴に残ります。</p>
+    <Button text='インストール状況と履歴' leftIcon='i-material-symbols-history-rounded' onclick={() => showInstallations.set(true)} />
   </section>
   <details class='border-t border-border-primary pt-5'>
     <summary class='cursor-pointer font-medium'>トラブルシューティング</summary>

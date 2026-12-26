@@ -1,7 +1,7 @@
 import type { DownloadIntentEntry } from '@launcherg/shared'
 import type { HandlerContext } from '../shared/types'
 import { getDownloadIntent, incrementCompletedAndPushItem, logger, readAllDownloadIntents, removeDownloadIntent, stripDownloadItemFields, toDownloadIntentTs, updateDownloadIntent } from '@launcherg/shared'
-import { recordInstallationReady } from './installationActivity'
+import { isSecurityInterruption, recordInstallationReady } from './installationActivity'
 
 const log = logger('background:downloads')
 const RETRY_ALARM = 'retry_downloads'
@@ -178,7 +178,7 @@ export function setupDownloadsHandler(context: HandlerContext): (manual?: boolea
     for (const item of items) {
       // 履歴取得中に完了・再試行が入る場合があるため、変更対象だけは最新の登録を確認する。
       const storeId = await recordItem(item)
-      if (manual && storeId && item.state === 'interrupted') {
+      if (manual && storeId && item.state === 'interrupted' && !isSecurityInterruption(item)) {
         const entry = await getDownloadIntent(storeId)
         // A previous retry replaces this id; do not start the old failed item again.
         if (entry?.downloadIds?.length && !entry.downloadIds.includes(item.id))

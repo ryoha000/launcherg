@@ -55,6 +55,22 @@ describe('ダウンロード完了と復旧', () => {
     expect((await readAllDownloadIntents()).RJ1.downloadIds).toEqual([2])
   })
 
+  it('一括再試行でもブラウザが安全上の理由で止めたファイルを再開・再取得しない', async () => {
+    const retry = setupDownloadsHandler(buildTestContext())
+    await retry()
+    await registerDownloadIntent('RJ1', { store: 'DLsite', game: { storeId: 'RJ1' }, expected: 2, completed: 0, startedAt, downloadIds: [1, 2] })
+    items = [
+      { ...item(1), state: 'interrupted', canResume: false, error: 'FILE_BLOCKED' },
+      { ...item(2), state: 'interrupted', canResume: true, error: 'FILE_SECURITY_CHECK_FAILED' },
+    ]
+    chrome.downloads.download = vi.fn()
+    chrome.downloads.resume = vi.fn()
+    await retry(true)
+    expect(chrome.downloads.download).not.toHaveBeenCalled()
+    expect(chrome.downloads.resume).not.toHaveBeenCalled()
+    expect((await readAllDownloadIntents()).RJ1.downloadIds).toEqual([1, 2])
+  })
+
   it('失敗した処理だけ解除してストアから開始し直せる', async () => {
     const entry = { store: 'DLsite' as const, game: { storeId: 'RJ1' }, expected: 1, completed: 0, startedAt }
     await registerDownloadIntent('RJ1', entry)

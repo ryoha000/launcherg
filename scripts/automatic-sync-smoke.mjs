@@ -22,13 +22,18 @@ execFileSync('python', ['-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]
 let requests = 0
 let zipRequests = 0
 let packDetailRequests = 0
+let finishZip
 const server = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   if (req.url === '/api/v3/download?workno=RJ-CACHE-TEST') {
     zipRequests++
     res.setHeader('Content-Type', 'application/zip')
     res.setHeader('Content-Disposition', 'attachment; filename="game.zip"')
-    res.end(readFileSync(fixtureZip))
+    // 保留・再開をブラウザ上で検証するまで、最後の1バイトだけ送らずに待つ。
+    const bytes = readFileSync(fixtureZip)
+    res.setHeader('Content-Length', bytes.length)
+    res.write(bytes.subarray(0, -1))
+    finishZip = () => res.end(bytes.subarray(-1))
   }
   else if (/^\/api\/v[34]\/content\/works/.test(req.url)) {
     requests++
@@ -201,6 +206,21 @@ try {
     const stored = worker ? await worker.evaluate(() => chrome.storage.local.get(null)) : null
     throw new Error('Activity bridge timed out: ' + JSON.stringify({ activity: readActivity(), stored, root }))
   }
+  await waitActivity(state => state.jobs.some(job => job.store_id === 'RJ-CACHE-TEST' && job.phase === 'downloading' && job.total_bytes > 0))
+  const worker = context.serviceWorkers()[0]
+  const downloadId = await worker.evaluate(async () => {
+    const [item] = await chrome.downloads.search({ state: 'in_progress' })
+    await chrome.downloads.pause(item.id)
+    return item.id
+  })
+  const paused = await waitActivity(state => state.jobs.some(job => job.store_id === 'RJ-CACHE-TEST' && job.hold_reason === 'paused'))
+  const pausedJob = paused.jobs.find(job => job.store_id === 'RJ-CACHE-TEST')
+  assert.equal(pausedJob.phase, 'blocked')
+  assert.match(pausedJob.error, /^game\.zip\n/)
+  assert.ok(!pausedJob.error.includes(downloadsDir))
+  await worker.evaluate(id => chrome.downloads.resume(id), downloadId)
+  await waitActivity(state => state.jobs.some(job => job.store_id === 'RJ-CACHE-TEST' && job.phase === 'downloading' && !job.hold_reason))
+  finishZip()
   const failedActivity = await waitActivity(state => state.jobs.some(job => job.store_id === 'RJ-CACHE-TEST' && job.phase === 'failed'))
   assert.ok(failedActivity.clients.some(client => Date.now() - client.last_seen < 15_000), 'Native control channel must stay connected')
   assert.ok(failedActivity.syncs.some(sync => sync.store === 'DLsite' && !sync.error), 'Last import result must reach the app')
@@ -244,6 +264,7 @@ with open(os.path.join(root,'activity.lock'),'r+b') as lock:
   assert.deepEqual(errors, [])
   console.log('PASS: DLsite v4 POST / v3 XHR / active account Purchase cache / committed cache refresh and DMM fetch / XHR + strict CSP → automatic sync → real Chrome Native Messaging → isolated DB; no extra API requests, inactive account imports, schema changes, or duplicate works')
   console.log('PASS: DLsite current detail URL + delayed ZIP link → real Chrome download → real Native Host extraction/registration; original ZIP retained')
+  console.log('PASS: ダウンロードの一時停止と再開を拡張機能から実際のNative Hostに反映し、保留情報にはファイル名だけを含める')
   console.log('PASS: real destination failure → app-visible error + connected heartbeat → durable app retry → targeted extraction succeeds → completion acknowledged; no second download')
   console.log('Local evidence: ' + logPath)
 }

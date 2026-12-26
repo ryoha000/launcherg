@@ -30,6 +30,9 @@ pub struct InstallJob {
     pub store: String,
     pub store_id: String,
     pub phase: String,
+    // 旧版の拡張機能と既存の activity.json には保留の種類がない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_reason: Option<String>,
     pub completed: u32,
     pub expected: u32,
     pub received_bytes: f64,
@@ -191,6 +194,16 @@ pub fn exchange(
                 ),
             "Invalid job state"
         );
+        if let Some(reason) = &job.hold_reason {
+            ensure!(
+                job.phase == "blocked"
+                    && matches!(
+                        reason.as_str(),
+                        "review" | "scanning" | "paused" | "blocked"
+                    ),
+                "Invalid browser hold reason"
+            );
+        }
         ensure!(
             job.error.len() <= 4096
                 && job.received_bytes.is_finite()
@@ -278,6 +291,7 @@ fn merge_jobs(stored: &mut Vec<InstallJob>, incoming: Vec<InstallJob>, client: &
             .get(&job.id)
             .filter(|(_, previous)| {
                 previous.phase == job.phase
+                    && previous.hold_reason == job.hold_reason
                     && previous.completed == job.completed
                     && previous.received_bytes == job.received_bytes
                     && previous.error == job.error

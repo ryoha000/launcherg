@@ -27,7 +27,13 @@ export async function reloadUpdatedExtension(): Promise<void> {
   }
 }
 
-function dangerReason(danger: string | undefined): string | undefined {
+const holdPriority = { blocked: 0, review: 1, paused: 2, scanning: 3 }
+interface BrowserHold {
+  reason: keyof typeof holdPriority
+  message: string
+}
+
+function dangerReason(danger: string | undefined): BrowserHold | undefined {
   // Accept newer Chromium values even when the installed Chrome types predate them.
   switch (danger) {
     case undefined:
@@ -38,27 +44,39 @@ function dangerReason(danger: string | undefined): string | undefined {
       return undefined
     case 'asyncScanning':
     case 'asyncLocalPasswordScanning':
-      return 'ブラウザがファイルの安全性を確認しています。'
+      return { reason: 'scanning', message: 'ブラウザがファイルの安全性を確認しています。' }
+    case 'blockedTooLarge':
+    case 'blockedScanFailed':
+    case 'sensitiveContentBlock':
+      return { reason: 'blocked', message: 'ブラウザが安全性に関する理由でダウンロードをブロックしました。' }
     case 'uncommon':
-      return 'あまりダウンロードされていないファイルとして、ブラウザが確認を求めています。'
+      return { reason: 'review', message: 'ダウンロード例の少ないファイルです。' }
     default:
-      return 'ブラウザがファイルの安全性などについて確認を求めています。'
+      return { reason: 'review', message: 'ブラウザがファイルの安全性などについて確認を求めています。' }
   }
 }
 
-function browserHold(item: chrome.downloads.DownloadItem): string | undefined {
-  let reason: string | undefined
+export function isSecurityInterruption(item: chrome.downloads.DownloadItem): boolean {
+  return item.state === 'interrupted' && (
+    ['FILE_BLOCKED', 'FILE_SECURITY_CHECK_FAILED', 'FILE_VIRUS_INFECTED'].includes(item.error ?? '')
+    || dangerReason(item.danger)?.reason === 'blocked'
+  )
+}
+
+function browserHold(item: chrome.downloads.DownloadItem): BrowserHold | undefined {
+  let hold: BrowserHold | undefined
   if (item.state === 'in_progress') {
-    reason = dangerReason(item.danger)
-      ?? (item.paused ? 'ブラウザでダウンロードが一時停止されています。' : undefined)
+    hold = dangerReason(item.danger)
+    if (item.paused && (!hold || hold.reason === 'scanning'))
+      hold = { reason: 'paused', message: 'ブラウザでダウンロードが一時停止されています。' }
   }
-  else if (item.state === 'interrupted' && ['FILE_BLOCKED', 'FILE_SECURITY_CHECK_FAILED', 'FILE_VIRUS_INFECTED'].includes(item.error ?? '')) {
-    reason = 'ブラウザが安全性に関する理由でダウンロードをブロックしました。'
+  else if (isSecurityInterruption(item)) {
+    hold = { reason: 'blocked', message: 'ブラウザが安全性に関する理由でダウンロードをブロックしました。' }
   }
-  if (!reason)
+  if (!hold)
     return undefined
   const filename = item.filename.split(/[\\/]/).pop()?.slice(0, 160) || 'ファイル名を確認中'
-  return `${filename}\n${reason}`
+  return { reason: hold.reason, message: `${filename}\n${hold.message}` }
 }
 
 export function jobFromEntry(storeId: string, entry: DownloadIntentEntry): ActivityJobTs {
@@ -116,10 +134,13 @@ export async function collectActivity(clientId: string, acknowledgements: string
     job.received_bytes = downloads.reduce((sum, d) => sum + Math.max(0, d.bytesReceived), 0)
     job.total_bytes = downloads.length >= entry.expected && downloads.every(d => d.totalBytes > 0) ? downloads.reduce((sum, d) => sum + d.totalBytes, 0) : 0
     if (entry.completed < entry.expected) {
-      const holds = downloads.map(browserHold).filter((reason): reason is string => !!reason)
-      if (holds.length) {
+      // 分割ファイルのスキャン中に別のファイルで警告が出た場合も先に案内する。
+      const holds = downloads.map(browserHold).filter((hold): hold is BrowserHold => !!hold).sort((a, b) => holdPriority[a.reason] - holdPriority[b.reason])
+      // 自動スキャンだけなら、別のファイルで発生した失敗を隠さない。
+      if (holds.length && !(job.phase === 'failed' && holds[0].reason === 'scanning')) {
         job.phase = 'blocked'
-        job.error = holds.slice(0, 3).join('\n\n')
+        job.hold_reason = holds[0].reason
+        job.error = holds.slice(0, 3).map(hold => hold.message).join('\n\n')
         if (holds.length > 3)
           job.error += `\n\nほか${holds.length - 3}件のファイルも保留されています。`
       }

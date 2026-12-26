@@ -238,6 +238,7 @@ async fn handle_message(context: &mut Option<AppCtx>, fixed_root: &str) -> HostR
                 store: j.store,
                 store_id: j.store_id,
                 phase: j.phase,
+                hold_reason: j.hold_reason,
                 completed: j.completed,
                 expected: j.expected,
                 received_bytes: j.received_bytes,

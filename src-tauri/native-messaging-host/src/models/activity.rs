@@ -7,6 +7,7 @@ pub struct ActivityJobTs {
     pub store: String,
     pub store_id: String,
     pub phase: String,
+    pub hold_reason: Option<String>,
     pub completed: u32,
     pub expected: u32,
     pub received_bytes: f64,

@@ -7,6 +7,7 @@ fn job(client: &str, phase: &str) -> InstallJob {
         store: "DLsite".into(),
         store_id: "RJ1".into(),
         phase: phase.into(),
+        hold_reason: None,
         completed: 1,
         expected: 1,
         received_bytes: 100.0,
@@ -208,8 +209,25 @@ fn exchange_ブラウザの保留を保持し再試行を拒否して解除を�
     .unwrap();
     let stored = read(root.path()).unwrap().jobs.remove(0);
     assert_eq!(stored.phase, "blocked");
+    assert_eq!(stored.hold_reason, None);
     assert_eq!(stored.error, blocked.error);
     assert!(request_retry(root.path(), &blocked.id).is_err());
+
+    for reason in ["scanning", "review", "paused", "blocked"] {
+        blocked.hold_reason = Some(reason.into());
+        exchange(
+            root.path(),
+            "a".into(),
+            "1".into(),
+            vec![blocked.clone()],
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let stored = read(root.path()).unwrap().jobs.remove(0);
+        assert_eq!(stored.hold_reason.as_deref(), Some(reason));
+        assert!(request_retry(root.path(), &blocked.id).is_err());
+    }
 
     exchange(
         root.path(),
@@ -222,7 +240,26 @@ fn exchange_ブラウザの保留を保持し再試行を拒否して解除を�
     .unwrap();
     let resumed = read(root.path()).unwrap().jobs.remove(0);
     assert_eq!(resumed.phase, "downloading");
+    assert!(resumed.hold_reason.is_none());
     assert!(resumed.error.is_empty());
+}
+
+#[test]
+fn exchange_不正な保留理由や保留以外への理由の付与を拒否する() {
+    let root = tempfile::tempdir().unwrap();
+    for (phase, reason) in [("blocked", "unknown"), ("failed", "review")] {
+        let mut invalid = job("a", phase);
+        invalid.hold_reason = Some(reason.into());
+        assert!(exchange(
+            root.path(),
+            "a".into(),
+            "1".into(),
+            vec![invalid],
+            vec![],
+            vec![]
+        )
+        .is_err());
+    }
 }
 
 #[test]

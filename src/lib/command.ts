@@ -412,6 +412,7 @@ export interface InstallationJob {
   store: GameStore
   storeId: string
   phase: 'downloading' | 'blocked' | 'extracting' | 'failed' | 'ready'
+  holdReason?: 'review' | 'scanning' | 'paused' | 'blocked' | null
   completed: number
   expected: number
   receivedBytes: number

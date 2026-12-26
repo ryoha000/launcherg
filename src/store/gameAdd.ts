@@ -7,6 +7,7 @@ export interface InstallationRequest { workId: string, title: string, store: Gam
 export const installationRequest = writable<InstallationRequest | null>(null)
 export const waitingInstallations = localStorageWritable<(InstallationRequest & { requestedAt: number })[]>('waiting-installations', [])
 export const showInstallations = writable(false)
+export const deferredInstallations = localStorageWritable<Record<string, number>>('deferred-installations', {})
 export function purchaseLibraryUrl(store: GameStore): string {
   switch (store) {
     case 'DMM': return 'https://dlsoft.dmm.co.jp/library/'

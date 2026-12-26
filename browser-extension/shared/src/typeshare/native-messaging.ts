@@ -7,6 +7,7 @@ export interface ActivityJobTs {
 	store: string;
 	store_id: string;
 	phase: string;
+	hold_reason?: string;
 	completed: number;
 	expected: number;
 	received_bytes: number;

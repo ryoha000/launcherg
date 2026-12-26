@@ -1,81 +1,102 @@
 <script lang='ts'>
   import type { InstallationJob } from '@/lib/command'
   import { get } from 'svelte/store'
+  import DownloadProgress from '@/components/DownloadProgress.svelte'
   import Button from '@/components/UI/Button.svelte'
   import { useRetryInstallationMutation } from '@/lib/data/queries/integrationActivity'
-  import { gameAdd } from '@/store/gameAdd'
+  import { installationGroup, installationLabels, installationState } from '@/lib/installation'
+  import { deferredInstallations, gameAdd } from '@/store/gameAdd'
 
-  const { job }: { job: InstallationJob } = $props()
+  interface Props {
+    job: InstallationJob
+    onClose?: () => void
+    onDefer?: () => void
+  }
+
+  const { job, onClose, onDefer }: Props = $props()
   const retry = useRetryInstallationMutation()
   let error = $state('')
-  const awaitingCompletion = $derived(job.phase === 'downloading' && job.totalBytes > 0 && job.receivedBytes >= job.totalBytes && job.completed < job.expected)
-  const label = $derived.by(() => {
-    if (job.retryRequested && job.phase === 'failed')
-      return '再試行を受け付けました'
-    switch (job.phase) {
-      case 'downloading': return awaitingCompletion ? 'ブラウザでダウンロードの完了を確認しています' : 'ダウンロード中'
-      case 'blocked': return 'ブラウザでダウンロードが保留されています'
-      case 'extracting': return 'ダウンロードしたファイルを解凍しています'
-      case 'failed': return 'インストールに失敗しました'
-      case 'ready': return 'インストール完了'
-      default: {
-        const exhaustive: never = job.phase
-        return exhaustive }
-    }
-  })
-  const showDownloadProgress = $derived(job.phase === 'downloading' && !job.retryRequested)
-  const percent = $derived(job.totalBytes > 0 && !awaitingCompletion ? Math.max(0, Math.min(100, Math.floor(job.receivedBytes / job.totalBytes * 100))) : null)
+  const status = $derived(installationState(job))
+  const group = $derived(installationGroup(status))
+  const isError = $derived(group === 'failed' || group === 'blocked')
+
   async function retryInstall() {
     error = ''
+    const id = job.id
     try {
-      await get(retry).mutateAsync(job.id)
+      await get(retry).mutateAsync(id)
+      deferredInstallations.update(({ [id]: _, ...rest }) => rest)
     }
     catch (cause) { error = String(cause) }
   }
+
+  function setupBrowser() {
+    onClose?.()
+    gameAdd.set({ setup: true })
+  }
 </script>
 
-<div class='min-w-0 text-text-primary space-y-2' aria-live='polite'>
-  <div class='flex items-center gap-3.5'>
-    {#if showDownloadProgress}
-      <div class='relative grid h-[62px] w-[62px] shrink-0 place-items-center'>
-        <svg class='absolute inset-0 h-full w-full' viewBox='0 0 64 64' fill='none' stroke-width='4' aria-hidden='true'>
-          <circle cx='32' cy='32' r='28' stroke='#39424e' />
-          {#if percent !== null && percent > 0}
-            <circle cx='32' cy='32' r='28' pathLength='100' transform='rotate(-90 32 32)' stroke='#b5a4e9' stroke-linecap='round' stroke-dasharray={`${percent} 100`} class='motion-safe:transition-[stroke-dasharray] motion-safe:(duration-200 ease-out)' />
-          {/if}
-        </svg>
-        {#if percent !== null}
-          <span role='progressbar' aria-label='ダウンロードの進み具合' aria-valuenow={percent} aria-valuemin='0' aria-valuemax='100' class='inline-flex items-baseline gap-px text-xl text-text-secondary font-semibold leading-none tabular-nums'>
-            {percent}<small class='text-caption font-medium'>%</small>
-          </span>
-        {:else}
-          <span aria-hidden='true' class="h-5 w-5 text-text-tertiary {awaitingCompletion ? 'i-material-symbols-schedule-rounded' : 'i-material-symbols-download-rounded'}"></span>
+<div class='min-w-0 text-(body3 text-secondary) space-y-2'>
+  {#if status === 'downloading'}
+    <DownloadProgress {job} />
+    <p class='text-caption tabular-nums'>{job.completed} / {job.expected} ファイル完了</p>
+  {:else}
+    <div class='flex items-center justify-between gap-1'>
+      <p role='status' class='flex items-center gap-1.5 font-medium' class:warning={group === 'review'} class:danger={isError}>
+        {#if status === 'blocked'}
+          <span aria-hidden='true' class='i-material-symbols-block h-4 w-4 shrink-0'></span>
+        {:else if isError || group === 'review'}
+          <span aria-hidden='true' class='i-material-symbols-error-outline-rounded h-4 w-4 shrink-0'></span>
+        {:else if status === 'scanning'}
+          <span aria-hidden='true' class='i-material-symbols-shield-outline-rounded h-4 w-4 shrink-0'></span>
         {/if}
-      </div>
-    {/if}
-    <div class='min-w-0 space-y-0.5'>
-      <p class='text-body2 font-medium' class:text-accent-error={job.phase === 'failed' && !job.retryRequested} class:text-accent-warning={job.phase === 'blocked'} class:text-accent-success={job.phase === 'ready'}>{label}</p>
-      {#if showDownloadProgress}
-        <p class='text-(caption text-secondary) tabular-nums'>{job.completed} / {job.expected} ファイル完了</p>
+        {installationLabels[status]}
+      </p>
+      {#if onClose}
+        <button type='button' aria-label='閉じる' class='grid h-6 w-6 shrink-0 place-items-center rounded bg-transparent text-text-primary hover:bg-bg-button-hover' onclick={onClose}>
+          <span aria-hidden='true' class='i-iconoir-cancel h-4 w-4'></span>
+        </button>
       {/if}
     </div>
-  </div>
-  {#if showDownloadProgress && awaitingCompletion}
-    <p class='text-(body2 text-secondary)'>ファイルの受信は終わっています。ブラウザのダウンロード一覧（Ctrl+J）で、確認を求められていないか見てください。</p>
   {/if}
-  {#if job.phase === 'blocked'}
-    <p class='whitespace-pre-wrap break-words text-(body2 text-secondary)'>{job.error}</p>
-    <p class='text-(body2 text-secondary)'>ダウンロードに使ったブラウザでCtrl+Jを押し、表示された案内を確認してください。</p>
-    <p class='text-(body2 text-tertiary)'>{job.completed} / {job.expected}ファイル完了。保留が解消されると、自動で状況を更新します。</p>
+  {#if job.error && ((job.phase === 'blocked' && status !== 'disconnected') || status === 'failed')}
+    <p class='[overflow-wrap:anywhere] whitespace-pre-wrap' class:file={!!job.holdReason}>{job.error}</p>
   {/if}
-  {#if !job.connected && job.phase !== 'ready'}
-    <p class='text-(body2 text-secondary)'>ブラウザとの接続が切れています。ダウンロードに使ったブラウザを開くと、状況を更新します。</p>
-    <Button text='ブラウザの設定を確認' onclick={() => gameAdd.set({ setup: true })} />
+  {#if status === 'finishing'}
+    <p>ファイルの受信は終わっています。完了しない場合は、ダウンロードに使ったブラウザで Ctrl + J を押し、表示された案内を確認してください。</p>
+  {:else if job.phase === 'blocked' && status !== 'scanning' && status !== 'disconnected'}
+    <p>ダウンロードに使ったブラウザで <kbd>Ctrl + J</kbd> を押し、対象ファイルの{status === 'review' ? '警告' : '詳細'}を確認してください。</p>
   {/if}
-  {#if job.phase === 'failed'}
-    <p class='whitespace-pre-wrap break-words text-(body2 text-secondary)'>{job.error}</p>
-    <p class='text-(body2 text-tertiary)'>ダウンロード済みのファイルは削除していません。</p>
-    <Button text={job.retryRequested ? '再試行の開始を待っています…' : '再試行'} leftIcon='i-material-symbols-refresh-rounded' onclick={retryInstall} disabled={$retry.isPending || job.retryRequested} />
+  {#if !job.connected && status !== 'ready'}
+    <p>ダウンロードに使ったブラウザを開くと、状況を更新します。</p>
+    <Button small text='ブラウザの設定を確認' onclick={setupBrowser} />
   {/if}
-  {#if error}<p role='alert' class='text-accent-error'>{error}</p>{/if}
+  {#if status === 'failed'}
+    <p>ダウンロード済みのファイルは削除していません。</p>
+  {/if}
+  {#if status === 'failed' || (isError && onDefer)}
+    <div class='flex flex-wrap items-center gap-2'>
+      {#if status === 'failed'}
+        <Button small text='再試行' leftIcon='i-material-symbols-refresh-rounded' onclick={retryInstall} disabled={$retry.isPending} />
+      {/if}
+      {#if onDefer}
+        <Button small text='あとで' variant='invisible' onclick={onDefer} disabled={$retry.isPending} />
+      {/if}
+    </div>
+  {/if}
+  {#if error}<p role='alert' class='danger'>{error}</p>{/if}
 </div>
+
+<style>
+  .warning { color: #f8cb75; }
+  .danger { color: #ffaaa4; }
+  .file::first-line { font-weight: 600; color: #e3eaf2; }
+  kbd {
+    padding: 1px 5px;
+    border: 1px solid #5a6573;
+    border-radius: 4px;
+    background: #3a434e;
+    white-space: nowrap;
+    font: 600 0.75rem/1.6 system-ui;
+  }
+</style>

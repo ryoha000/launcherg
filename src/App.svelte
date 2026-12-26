@@ -198,8 +198,8 @@
 </script>
 
 <main class='grid grid-rows-[auto_1fr] h-full w-full bg-(bg-primary) font-sans'>
-  <Titlebar />
   <QueryClientProvider client={queryClient}>
+    <Titlebar />
     <Layout>
       <Router {routes} hooks={{ post: routeLoaded }} />
     </Layout>

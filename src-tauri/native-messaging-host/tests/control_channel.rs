@@ -9,7 +9,15 @@ use serde_json::{json, Value};
 #[test]
 fn control_channel_定期通信では作品dbを作らず通常要求で初期化する() -> anyhow::Result<()> {
     let activity = json!({"case": "ExchangeActivity", "value": {
-        "client_id": "client", "version": "1", "jobs": [], "syncs": [], "acknowledgements": []
+        "client_id": "client", "version": "1", "jobs": [{
+            "id": "client:DLsite:RJ1:1", "store": "DLsite", "store_id": "RJ1",
+            "phase": "blocked", "hold_reason": "review", "completed": 0, "expected": 1,
+            "received_bytes": 100, "total_bytes": 100, "error": "game.exe"
+        }, {
+            "id": "client:DLsite:RJ2:1", "store": "DLsite", "store_id": "RJ2",
+            "phase": "blocked", "completed": 0, "expected": 1,
+            "received_bytes": 50, "total_bytes": 100, "error": "旧版の保留"
+        }], "syncs": [], "acknowledgements": []
     }});
     let diagnostic = json!({"case": "RecordDiagnostics", "value": {"events": [{
         "timestamp": "2026-10-24T05:00:00Z", "store": "dlsite", "stage": "sync_finished",
@@ -58,7 +66,9 @@ fn control_channel_定期通信では作品dbを作らず通常要求で初期�
             frames = rest;
         }
         assert!(frames.is_empty());
-        assert!(dir.join("integration/activity.json").is_file());
+        let stored = usecase::integration_activity::read(&dir)?;
+        assert_eq!(stored.jobs[0].hold_reason.as_deref(), Some("review"));
+        assert!(stored.jobs[1].hold_reason.is_none());
         assert!(dir.join("diagnostics/browser-sync.jsonl").is_file());
         assert_eq!(dir.join("launcherg_sqlite.db3").exists(), opens_db);
     }

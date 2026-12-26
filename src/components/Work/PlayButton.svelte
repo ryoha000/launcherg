@@ -4,10 +4,12 @@
   import Button from '@/components/UI/Button.svelte'
   import ButtonBase from '@/components/UI/ButtonBase.svelte'
   import { useStart } from '@/components/Work/action.svelte'
+  import InstallationAction from '@/components/Work/InstallationAction.svelte'
   import InstallPopover from '@/components/Work/InstallPopover.svelte'
   import PlayPopover from '@/components/Work/PlayPopover.svelte'
   import { useIntegrationActivityQuery } from '@/lib/data/queries/integrationActivity'
   import { useWorkLnkQuery } from '@/lib/data/queries/workLnk'
+  import { installationForWork } from '@/lib/installation'
   import { installationRequest, showInstallations, waitingInstallations } from '@/store/gameAdd'
   import { stripQueryParams } from '@/store/tabs/schema'
 
@@ -21,8 +23,7 @@
   const workLnkQuery = useWorkLnkQuery(workDetail.id)
   const activity = useIntegrationActivityQuery()
   const waiting = $derived($waitingInstallations.find(w => w.workId === workDetail.id))
-  const job = $derived($activity.data?.jobs.find(j => j.store === 'DMM' ? j.storeId === workDetail.dmm?.storeId : j.storeId === workDetail.dlsite?.storeId))
-  const installing = $derived(!!waiting || (!!job && (job.phase === 'downloading' || job.phase === 'blocked' || job.phase === 'extracting' || job.retryRequested)))
+  const job = $derived(installationForWork($activity.data?.jobs ?? [], workDetail))
   const isNotInstalled = $derived(!$workLnkQuery.data?.length)
 
   const { start } = useStart(workDetail, workLnkQuery)
@@ -96,7 +97,7 @@
   const installPopoverOptions = $derived(installOptions.map(option => option.store))
 
   const install = (url: string) => {
-    if (installing || job?.phase === 'failed') {
+    if (waiting || job) {
       showInstallations.set(true)
       return
     }
@@ -109,14 +110,17 @@
   }
 </script>
 
-<div class='min-w-0 flex items-center'>
+<div class='h-8 min-w-0 flex items-center'>
   {#if isNotInstalled}
-    {#if installOptions.length > 0 && (installing || job?.phase === 'failed')}
+    {#if waiting}
       <Button
-        leftIcon='i-material-symbols-download-rounded'
-        text='状況を見る'
+        leftIcon='i-material-symbols-schedule-rounded'
+        text='開始待ち'
+        rightIcon='i-material-symbols-keyboard-arrow-down-rounded'
         onclick={() => showInstallations.set(true)}
       />
+    {:else if job}
+      <InstallationAction {job} />
     {:else if installOptions.length > 0}
       <Button
         appendClass='rounded-r-0'
@@ -128,6 +132,7 @@
       <APopover>
         {#snippet button({ open })}
           <ButtonBase
+            ariaLabel='インストール元の選択'
             appendClass='h-8 w-8 flex items-center justify-center rounded-l-0'
             tooltip={open
               ? undefined
@@ -169,6 +174,7 @@
     <APopover>
       {#snippet button({ open })}
         <ButtonBase
+          ariaLabel='起動オプション'
           appendClass='h-8 w-8 flex items-center justify-center rounded-l-0'
           tooltip={open
             ? undefined

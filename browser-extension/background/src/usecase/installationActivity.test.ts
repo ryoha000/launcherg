@@ -84,21 +84,47 @@ it('同一ダウンロードの参照は定期通信ごとに一度だけ取得�
 })
 
 it.each([
-  ['頻度の低いファイル', { danger: 'uncommon' }, '確認を求めています'],
-  ['警告付きファイル', { danger: 'file' }, '確認を求めています'],
-  ['一時停止', { paused: true }, '一時停止'],
-  ['セキュリティによる中断', { state: 'interrupted', error: 'FILE_BLOCKED' }, 'ブロックしました'],
-  ['安全性確認中', { danger: 'asyncScanning' }, '安全性を確認しています'],
-] as const)('受信が100%でも%sを保留として通知する', async (_, override, reason) => {
+  ['頻度の低いファイル', { danger: 'uncommon' }, 'review', 'ダウンロード例の少ない'],
+  ['警告付きファイル', { danger: 'file' }, 'review', '確認を求めています'],
+  ['一時停止', { paused: true }, 'paused', '一時停止'],
+  ['セキュリティによる中断', { state: 'interrupted', error: 'FILE_BLOCKED' }, 'blocked', 'ブロックしました'],
+  ['スキャンの失敗によるブロック', { state: 'interrupted', danger: 'blockedScanFailed' }, 'blocked', 'ブロックしました'],
+  ['ポリシーによるブロック', { danger: 'sensitiveContentBlock' }, 'blocked', 'ブロックしました'],
+  ['安全性確認中', { danger: 'asyncScanning' }, 'scanning', '安全性を確認しています'],
+] as const)('受信が100%でも%sを保留として通知する', async (_, override, holdReason, reason) => {
   vi.mocked(chrome.downloads.search).mockImplementation(async ({ id }) => [download(id!, {
     bytesReceived: 100,
     ...(id === 2 ? override as Partial<chrome.downloads.DownloadItem> : { state: 'complete' }),
   })])
   const { jobs } = await collectActivity('client', [])
-  expect(jobs[0]).toMatchObject({ phase: 'blocked', completed: 1, expected: 2, received_bytes: 200, total_bytes: 200 })
+  expect(jobs[0]).toMatchObject({ phase: 'blocked', hold_reason: holdReason, completed: 1, expected: 2, received_bytes: 200, total_bytes: 200 })
   expect(jobs[0].error).toContain('game.part2.exe')
   expect(jobs[0].error).toContain(reason)
   expect(jobs[0].error).not.toContain('C:\\Downloads')
+})
+
+it('分割ファイルの自動スキャン中でも他のファイルの取得失敗を隠さない', async () => {
+  storage.download_intents = { RJ1: { ...entry, downloadIds: [1], lastError: 'offline', pendingUrls: ['https://example.test/other'] } }
+  vi.mocked(chrome.downloads.search).mockImplementation(async () => [download(1, { danger: 'asyncScanning' as chrome.downloads.DangerType })])
+  const { jobs } = await collectActivity('client', [])
+  expect(jobs[0]).toMatchObject({ phase: 'failed', error: 'offline' })
+  expect(jobs[0].hold_reason).toBeUndefined()
+})
+
+it('分割ファイルは自動スキャンよりも要確認やブロックを優先して案内する', async () => {
+  storage.download_intents = { RJ1: { ...entry, expected: 4, completed: 0, downloadIds: [1, 2, 3, 4] } }
+  // @types/chrome の DangerType にまだ含まれていない Chromium の値。
+  const scanning = 'asyncScanning' as chrome.downloads.DangerType
+  const items = [download(1, { danger: scanning }), download(2, { paused: true }), download(3, { danger: 'uncommon' }), download(4, { danger: scanning })]
+  vi.mocked(chrome.downloads.search).mockImplementation(async ({ id }) => [items[id! - 1]])
+  const review = (await collectActivity('client', [])).jobs[0]
+  expect(review.hold_reason).toBe('review')
+  expect(review.error).toMatch(/^game\.part3\.exe/)
+  expect(review.error).toContain('ほか1件')
+  items[3] = download(4, { state: 'interrupted', error: 'FILE_VIRUS_INFECTED' })
+  const blocked = (await collectActivity('client', [])).jobs[0]
+  expect(blocked.hold_reason).toBe('blocked')
+  expect(blocked.error).toMatch(/^game\.part4\.exe/)
 })
 
 it('ブラウザで警告を確認したら保留を解除し完了後は解凍へ進む', async () => {
@@ -106,7 +132,9 @@ it('ブラウザで警告を確認したら保留を解除し完了後は解凍�
   vi.mocked(chrome.downloads.search).mockImplementation(async ({ id }) => [download(id!, { danger })])
   expect((await collectActivity('client', [])).jobs[0].phase).toBe('blocked')
   danger = 'accepted'
-  expect((await collectActivity('client', [])).jobs[0]).toMatchObject({ phase: 'downloading', error: '' })
+  const resumed = (await collectActivity('client', [])).jobs[0]
+  expect(resumed).toMatchObject({ phase: 'downloading', error: '' })
+  expect(resumed.hold_reason).toBeUndefined()
   storage.download_intents = { RJ1: { ...entry, completed: 2 } }
   expect((await collectActivity('client', [])).jobs[0].phase).toBe('extracting')
 })

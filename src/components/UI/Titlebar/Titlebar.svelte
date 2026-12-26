@@ -1,18 +1,20 @@
 <script lang='ts'>
   import { goto } from '@mateothegreat/svelte5-router'
   import { onMount } from 'svelte'
+  import InstallationCenter from '@/components/InstallationCenter.svelte'
   import ControlButton from '@/components/UI/Titlebar/ControlButton.svelte'
   import Close from '@/components/UI/Titlebar/Icons/Close.svelte'
   import Maximize from '@/components/UI/Titlebar/Icons/Maximize.svelte'
   import MaximizeRestore from '@/components/UI/Titlebar/Icons/MaximizeRestore.svelte'
   import Minimize from '@/components/UI/Titlebar/Icons/Minimize.svelte'
   import { useWindow } from '@/components/UI/Titlebar/window.svelte'
+  import { ROUTE_REGISTRY } from '@/router/const'
+  import { buildPath } from '@/store/tabs/schema'
 
   const { isMaximized, isFocused, initialize, cleanup, minimize, close, toggleMaximize } = useWindow()
 
-  function navigateToSettings() {
-    goto('/settings')
-  }
+  const helpPath = buildPath(ROUTE_REGISTRY.find(r => r.kind === 'help')!)
+  const settingsPath = buildPath(ROUTE_REGISTRY.find(r => r.kind === 'settings')!)
 
   onMount(() => {
     initialize()
@@ -22,11 +24,15 @@
   })
 </script>
 
-<div class='z-999 grid grid-cols-[1fr_auto] h-8 items-center bg-[#202020] text-(text-primary)'>
+<div class='z-999 grid grid-cols-[minmax(0,1fr)_auto] h-8 min-w-0 items-center bg-[#202020] text-(text-primary)'>
   <div data-tauri-drag-region class='h-full'></div>
   <div class='ml-auto h-full flex items-center'>
-    <button class='h-7 w-7 flex items-center justify-center rounded-1 bg-transparent transition-all' aria-label='Open Settings' onclick={navigateToSettings}>
-      <div class="h-5 w-5 {isFocused() ? 'color-[#e5e5e5]' : 'color-[#797979]'} i-material-symbols-settings-outline-rounded"></div>
+    <InstallationCenter />
+    <button class='tool' title='ヘルプ' aria-label='ヘルプ' onclick={() => goto(helpPath)}>
+      <span class='i-material-symbols-help-outline-rounded h-5 w-5' aria-hidden='true'></span>
+    </button>
+    <button class='tool' title='設定' aria-label='設定' onclick={() => goto(settingsPath)}>
+      <span class='i-material-symbols-settings-outline-rounded h-5 w-5' aria-hidden='true'></span>
     </button>
     <ControlButton variant='normal' isFocused={isFocused()} onclick={minimize}>
       <Minimize />
@@ -43,3 +49,16 @@
     </ControlButton>
   </div>
 </div>
+
+<style>
+  .tool {
+    display: grid;
+    place-items: center;
+    width: 1.875rem;
+    height: 1.75rem;
+    color: #cdd9e5;
+    background: transparent;
+    border-radius: 4px;
+  }
+  .tool:hover { background: #ffffff16; }
+</style>

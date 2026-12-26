@@ -25,8 +25,8 @@
   const isLandscape = $derived(landscape ?? ((workDetail.thumbnail?.width ?? 0) > (workDetail.thumbnail?.height ?? 0)))
 </script>
 
-<div class={['min-h-0 w-full p-(x-8 y-8) space-y-8', isLandscape ? 'max-w-192' : 'max-w-256']}>
-  <div class={['w-full', isLandscape ? 'space-y-8' : 'grid grid-cols-[repeat(auto-fill,_minmax(320px,_1fr))] gap-8']}>
+<div class={['min-h-0 w-full px-[min(6%,2rem)] py-8 space-y-8', isLandscape ? 'max-w-192' : 'max-w-256']}>
+  <div class={['w-full', isLandscape ? 'space-y-8' : 'grid grid-cols-[repeat(auto-fill,_minmax(min(320px,100%),_1fr))] gap-8']}>
     <WorkImage name={workDetail.title} {sources} onLandscape={value => landscape = value} />
     <WorkMain {workDetail} {workInformation} {autoPlay} />
   </div>
