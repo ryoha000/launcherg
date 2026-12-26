@@ -34,7 +34,7 @@
       "identifier": "http:default",
       "allow": [
         {
-          "url": "https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/*"
+          "url": "https://erogamescape.org/~ap2/ero/toukei_kaiseki/*"
         },
         {
           "url": "https://seiya-saiga.com/game/*"

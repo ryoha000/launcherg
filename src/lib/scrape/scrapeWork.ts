@@ -1,9 +1,7 @@
 import type { Creator, VoiceActor, Work } from '@/lib/types'
 import { fetch } from '@tauri-apps/plugin-http'
+import { EROGAMESCAPE_BASE_URL } from '@/lib/erogamescape'
 import { convertSpecialCharacters } from '@/lib/utils'
-
-const BASE_REQUEST_PATH
-  = 'https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki'
 
 function getCreator(elm: HTMLElement) {
   const creators: Creator[] = []
@@ -67,7 +65,7 @@ export async function getWorkByScrape(id: number) {
   if (!id) {
     return undefined
   }
-  const response = await fetch(`${BASE_REQUEST_PATH}/game.php?game=${id}`, {
+  const response = await fetch(`${EROGAMESCAPE_BASE_URL}/game.php?game=${id}`, {
     method: 'GET',
   })
   const parser = new DOMParser()

@@ -2,6 +2,7 @@
   import type { VoiceActor, Work } from '@/lib/types'
   import LinkText from '@/components/UI/LinkText.svelte'
   import DetailRow from '@/components/Work/DetailRow.svelte'
+  import { EROGAMESCAPE_BASE_URL } from '@/lib/erogamescape'
   import {
 
     VoiceActorImportance,
@@ -15,7 +16,7 @@
   const { work }: Props = $props()
 
   const getCreatorUrl = (id: number) =>
-    `https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/creater.php?creater=${id}`
+    `${EROGAMESCAPE_BASE_URL}/creater.php?creater=${id}`
   const getVoiceActorClass = (importance: VoiceActor['importance']) => {
     switch (importance) {
       case VoiceActorImportance.Main:

@@ -5,6 +5,7 @@
   import Table from '@/components/UI/Table.svelte'
   import Actions from '@/components/Work/Actions.svelte'
   import LinkToSidebar from '@/components/Work/LinkToSidebar.svelte'
+  import { EROGAMESCAPE_BASE_URL } from '@/lib/erogamescape'
   import { seiya } from '@/store/seiya'
 
   interface Props {
@@ -37,7 +38,7 @@
     {#if workInformation?.officialHomePage}<LinkButton href={workInformation.officialHomePage} text='公式サイト' withIcon />{/if}
     {#if workInformation?.erogamescapeId}
       <LinkButton
-        href='https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game={workInformation.erogamescapeId}'
+        href='{EROGAMESCAPE_BASE_URL}/game.php?game={workInformation.erogamescapeId}'
         text='ErogameScape'
         withIcon
       />

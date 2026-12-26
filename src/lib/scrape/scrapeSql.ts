@@ -1,4 +1,5 @@
 import { fetch } from '@tauri-apps/plugin-http'
+import { EROGAMESCAPE_BASE_URL } from '@/lib/erogamescape'
 import { convertSpecialCharacters } from '@/lib/utils'
 
 export async function scrapeSql(query: string, colNums: number) {
@@ -6,7 +7,7 @@ export async function scrapeSql(query: string, colNums: number) {
     const formData = new FormData()
     formData.append('sql', query)
     const response = await fetch(
-      'https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php',
+      `${EROGAMESCAPE_BASE_URL}/sql_for_erogamer_form.php`,
       {
         method: 'POST',
         body: formData,

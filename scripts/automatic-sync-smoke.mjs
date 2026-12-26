@@ -100,7 +100,7 @@ writeFileSync(path.join(extension, 'manifest.json'), JSON.stringify(manifest))
 const backgroundPath = path.join(extension, 'background/background.js')
 writeFileSync(backgroundPath, readFileSync(backgroundPath, 'utf8')
   .replaceAll('moe.ryoha.launcherg.extension_host', hostName)
-  .replaceAll('https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php', origin + '/egs'))
+  .replaceAll('https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php', origin + '/egs'))
 const extensionId = [...createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest().subarray(0, 16)]
   .flatMap(byte => [String.fromCharCode(97 + (byte >> 4)), String.fromCharCode(97 + (byte & 15))]).join('')
 const nativeManifest = path.join(root, 'native.json')

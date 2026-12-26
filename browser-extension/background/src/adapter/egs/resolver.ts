@@ -2,6 +2,7 @@ import type { EgsInfo } from '@launcherg/shared'
 import type { KvCache } from '../kv-cache'
 import { createKvCache } from '../kv-cache'
 
+const EGS_SQL_URL = 'https://erogamescape.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php'
 const BASE_COL_NUMS = 7
 const BULK_CHUNK_SIZE = 200
 const ONE_WEEK_MS = 1000 * 60 * 60 * 24 * 7
@@ -188,7 +189,7 @@ async function runEgsQuery(query: string, colNums: number): Promise<string[] | n
   try {
     const form = new FormData()
     form.append('sql', query)
-    const res = await fetch('https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php', {
+    const res = await fetch(EGS_SQL_URL, {
       method: 'POST',
       body: form,
     })
@@ -206,7 +207,7 @@ async function runEgsQueryAll(query: string, colNums: number): Promise<string[][
   try {
     const form = new FormData()
     form.append('sql', query)
-    const res = await fetch('https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/sql_for_erogamer_form.php', {
+    const res = await fetch(EGS_SQL_URL, {
       method: 'POST',
       body: form,
     })

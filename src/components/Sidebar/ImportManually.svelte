@@ -6,6 +6,7 @@
   import InputPath from '@/components/UI/InputPath.svelte'
   import Modal from '@/components/UI/Modal.svelte'
   import { useGameCandidatesQuery } from '@/lib/data/queries/integrationActivity'
+  import { EROGAMESCAPE_BASE_URL } from '@/lib/erogamescape'
   import { useImportManually } from '@/lib/importManually'
 
   interface Props {
@@ -73,7 +74,7 @@
       <Input
         bind:value={idInput}
         label='ErogameScapeのゲーム情報ページのURLまたはID'
-        placeholder='例：17909 または https://erogamescape.dyndns.org/~ap2/ero/toukei_kaiseki/game.php?game=17909'
+        placeholder='例：17909 または {EROGAMESCAPE_BASE_URL}/game.php?game=17909'
         on:update={e => (idInput = e.detail.value)}
       />
       <p class='text-(body2 text-secondary)'>候補から選ぶか、ErogameScapeのゲーム情報ページのURLを入力してください。</p>
