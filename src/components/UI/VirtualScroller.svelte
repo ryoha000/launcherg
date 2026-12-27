@@ -1,5 +1,9 @@
-<!-- @migration-task Error while migrating Svelte code: This migration would change the name of a slot (header to header_1) making the component unusable -->
+<script module lang='ts'>
+  let saved: { key: string, top: number } | undefined
+</script>
 <script lang='ts'>
+  import { onDestroy } from 'svelte'
+  import { get } from 'svelte/store'
   import { useVirtualScroller } from '@/components/UI/virtualScroller'
 
   const {
@@ -11,24 +15,35 @@
     contentsWidth,
     contentsScrollY,
     containerHeight,
-    contentsScrollTo,
+    scrollTo,
+    scrollY,
   } = useVirtualScroller()
 
-  const { className, topElement, children } = $props<{
+  const { className, topElement, children, scrollKey } = $props<{
     className?: string
+    scrollKey: string
     topElement?: import('svelte').Snippet<[]>
     children?: import('svelte').Snippet<[{
       setVirtualHeight: typeof setVirtualHeight
       contentsWidth: typeof contentsWidth
       contentsScrollY: typeof contentsScrollY
       containerHeight: typeof containerHeight
-      contentsScrollTo: typeof contentsScrollTo
     }]>
   }>()
+
+  // 同じ一覧に戻るときはヘッダー途中の位置も復元する。アプリの再起動時は先頭から。
+  $effect(() => {
+    const key = scrollKey
+    scrollTo(saved && saved.key === key ? saved.top : 0)
+    saved = undefined
+  })
+  onDestroy(() => {
+    saved = { key: scrollKey, top: get(scrollY) }
+  })
 </script>
 
 <div use:container class='h-full w-full overflow-y-auto {className}'>
-  <div use:header>
+  <div use:header class='flow-root'>
     {@render topElement?.({})}
   </div>
   <div
@@ -41,7 +56,6 @@
       contentsWidth,
       contentsScrollY,
       containerHeight,
-      contentsScrollTo,
     })}
   </div>
 </div>

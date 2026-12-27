@@ -47,13 +47,14 @@ const bootstrap = String.raw`
             work.erogamescapeId ?? null, info?.gamenameRuby ?? null, info?.brandname ?? null,
             info?.brandnameRuby ?? null, info?.sellday ?? null, info?.isNukige ?? null,
             work.likeAt ?? null, work.installAt ?? null, work.lastPlayAt ?? null,
-            null, null, null, null,
+            null, work.cover ? 0 : null, work.cover?.[0] ?? null, work.cover?.[1] ?? null,
           ];
         })),
         icons: [],
-        thumbnails: [],
+        thumbnails: [{ directory: 'C:\\covers\\', extension: 'png' }],
       };
       case 'get_work_details_by_work_id': return structuredClone(f.works.find(w => w.id === args.workId));
+      case 'launch_work': return f.launchFailed ? null : 123;
       case 'list_work_lnks': return f.ready ? [[1, 'C:\\Games\\game.lnk']] : [];
       case 'get_work_paths': return { lnks: [] };
       case 'get_nearest_key_and_distance': return ['', 0];
@@ -549,7 +550,7 @@ try {
   assert.equal(await hiddenToggle.getAttribute('aria-pressed'), 'true')
   assert.equal(await button('ゲームの表示範囲').count(), 0)
   await hiddenToggle.click()
-  await page.getByRole('heading', { name: 'ゲーム一覧' }).waitFor()
+  await page.getByRole('heading', { name: 'すべてのゲーム' }).waitFor()
   await page.locator('.backface-hidden').getByRole('link', { name: 'セット作品0', exact: true }).click()
   await optionsButton.click()
   const beforeSingleHide = await detailPositions()
@@ -568,7 +569,63 @@ try {
   await optionsButton.click()
   await button('このゲームを非表示にする').waitFor()
   assert.deepEqual(await detailPositions(), beforeSingleHide, '非表示を解除しても操作ボタンと作品情報を動かさない')
+  // ホームの上段・画像比率・起動と絞り込みを実際のコンポーネントで検証する。
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.evaluate(async () => {
+    const f = window.fixture
+    f.ready = true
+    const date = days => new Date(Date.now() - days * 86400000).toISOString().slice(0, 19).replace('T', ' ')
+    f.works.forEach((work, i) => {
+      work.registeredAt = date(i)
+      if (i < 3) work.lastPlayAt = date(i + 2)
+      if (i < 8) work.cover = [[16, 9], [3, 4], [1, 1]][i % 3]
+    })
+    const { sidebarWorks } = await import('/src/store/sidebarWorks.ts')
+    await sidebarWorks.refetch()
+  })
+  await page.getByRole('link', { name: /launcherg icon/i }).click()
+  const resume = page.getByRole('region', { name: '続きから遊ぶ' })
+  const latest = page.getByRole('region', { name: '最近追加したゲーム' })
+  const names = region => region.getByRole('link').evaluateAll(links => links.map(a => a.getAttribute('aria-label')))
+  await button('セット作品2をプレイ').waitFor({ timeout: 5000 })
+  assert.deepEqual(await names(resume), ['セット作品0', 'セット作品1', 'セット作品2'])
+  assert.deepEqual(await names(latest), [3, 4, 5, 6, 7].map(i => 'セット作品' + i))
+  const sizes = await resume.getByRole('link').evaluateAll(links => links.map(a => [a.clientWidth, a.clientHeight]))
+  assert.deepEqual(sizes, [[256, 144], [108, 144], [144, 144]])
+  await button('セット作品1をプレイ').click()
+  await resume.getByRole('link').first().and(page.getByRole('link', { name: 'セット作品1', exact: true })).waitFor({ timeout: 5000 })
+  assert.equal(new URL(page.url()).pathname, '/')
+  await page.evaluate(() => { window.fixture.launchFailed = true })
+  await button('セット作品2をプレイ').click()
+  await page.getByText('ゲームを起動できませんでした', { exact: false }).first().waitFor({ timeout: 5000 })
+  assert.deepEqual(await names(resume), ['セット作品1', 'セット作品0', 'セット作品2'])
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.waitForFunction(() => document.querySelectorAll('section[aria-label="続きから遊ぶ"] a').length === 2)
+  assert.equal((await names(latest)).length, 2)
+  await page.getByPlaceholder('Filter by title, brand and more').fill('セット作品')
+  await resume.waitFor({ state: 'detached' })
+  assert.equal(await latest.count(), 0)
+  await page.getByPlaceholder('Filter by title, brand and more').fill('')
+  await resume.waitFor()
+  await button('DMM').click()
+  await resume.waitFor({ state: 'detached' })
+  assert.equal(await latest.count(), 0)
+  await button('DMM').click()
+  await resume.waitFor()
+  await page.locator('.i-material-symbols-sort-rounded').click()
+  await page.getByText('最後に起動した年', { exact: true }).click()
+  const scroller = page.locator('.backface-hidden').locator('..')
+  await page.waitForFunction(() => document.querySelector('.backface-hidden').parentElement.scrollTop > 140, null, { timeout: 3000 })
+  const scrollBefore = await scroller.evaluate(el => el.scrollTop)
+  await page.locator('.backface-hidden a').first().click()
+  await optionsButton.waitFor()
+  await page.getByRole('link', { name: /launcherg icon/i }).click()
+  await resume.waitFor()
+  await page.waitForFunction(() => document.querySelector('.backface-hidden').clientHeight > 0)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await scroller.evaluate(el => el.scrollTop), scrollBefore, '作品からホームに戻ったときに元の位置を復元する')
   assert.deepEqual(errors, [])
+  console.log('PASS: ホームの表示件数、表紙の縦横比、直接起動、絞り込み、並び替えとスクロール復元')
   console.log('PASS: empty library → unified add → one shared extension setup → both stores; install destination → waiting → progress → failure/retry → playable; implemented settings only; all tab icons rendered with sufficient contrast')
   console.log('Screenshots: ' + output)
 }

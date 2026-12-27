@@ -3,7 +3,7 @@ import type { SidebarWorkItem } from '@/store/sidebarWorks'
 import { get } from 'svelte/store'
 import { afterEach, expect, it, vi } from 'vitest'
 import { commandGetWorkList } from '@/lib/command'
-import { createWorkList } from '@/lib/data/queries/workList'
+import { createWorkList, initialImportKey } from '@/lib/data/queries/workList'
 import { queryClient } from '@/lib/data/queryClient'
 
 vi.mock('@/lib/command', () => ({ commandGetWorkList: vi.fn() }))
@@ -20,6 +20,7 @@ function deferred() {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   queryClient.clear()
   fetchRows.mockReset()
 })
@@ -174,4 +175,19 @@ it('一覧のどの項目だけが変わっても再取得後の内容を採用�
     }
   }
   leave()
+})
+
+it('既存ライブラリの読み込みではなく空から初めて一括追加された場合にだけ最終登録日時を保存する', async () => {
+  const setItem = vi.fn()
+  vi.stubGlobal('localStorage', { setItem })
+  const rows = [{ ...work, registeredAt: '2026-12-26 09:01:00' }, { ...other, registeredAt: '2026-12-26 09:00:00' }]
+  const list = createWorkList()
+  fetchRows.mockResolvedValueOnce(rows).mockResolvedValueOnce([]).mockResolvedValueOnce(rows).mockResolvedValue(rows)
+  await list.refetch()
+  expect(setItem).not.toHaveBeenCalled()
+  await list.refetch()
+  await list.refetch()
+  await list.refetch()
+  expect(setItem).toHaveBeenCalledTimes(1)
+  expect(setItem).toHaveBeenCalledWith(initialImportKey, rows[0].registeredAt)
 })

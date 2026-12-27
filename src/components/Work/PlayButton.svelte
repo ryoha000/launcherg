@@ -3,12 +3,11 @@
   import APopover from '@/components/UI/APopover.svelte'
   import Button from '@/components/UI/Button.svelte'
   import ButtonBase from '@/components/UI/ButtonBase.svelte'
-  import { useStart } from '@/components/Work/action.svelte'
   import InstallationAction from '@/components/Work/InstallationAction.svelte'
   import InstallPopover from '@/components/Work/InstallPopover.svelte'
   import PlayPopover from '@/components/Work/PlayPopover.svelte'
   import { useIntegrationActivityQuery } from '@/lib/data/queries/integrationActivity'
-  import { useWorkLnkQuery } from '@/lib/data/queries/workLnk'
+  import { useLaunchWorkMutation, useWorkLnkQuery } from '@/lib/data/queries/workLnk'
   import { installationForWork } from '@/lib/installation'
   import { installationRequest, showInstallations, waitingInstallations } from '@/store/gameAdd'
   import { stripQueryParams } from '@/store/tabs/schema'
@@ -26,7 +25,11 @@
   const job = $derived(installationForWork($activity.data?.jobs ?? [], workDetail))
   const isNotInstalled = $derived(!$workLnkQuery.data?.length)
 
-  const { start } = useStart(workDetail, workLnkQuery)
+  const launch = useLaunchWorkMutation()
+  function start(runAs: 'admin' | 'user' | 'default') {
+    if (!$launch.isPending)
+      $launch.mutate({ workId: workDetail.id, runAs })
+  }
   let autoPlayHandled = $state(false)
 
   const consumeAutoPlayQuery = () => {

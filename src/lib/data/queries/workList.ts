@@ -6,6 +6,8 @@ import { commandGetWorkList } from '@/lib/command'
 import { queryClient } from '@/lib/data/queryClient'
 import { queryKeys } from '@/lib/data/queryKeys'
 
+export const initialImportKey = 'home-initial-import-through'
+
 type Update = (items: SidebarWorkItem[]) => SidebarWorkItem[]
 
 // 一覧は JSON で届くプリミティブとオブジェクトだけを含む。行の比較中に
@@ -82,6 +84,17 @@ export function createWorkList() {
       pendingUpdates = updates
       try {
         const rows = await commandGetWorkList()
+        // 実際に空のライブラリから一括登録した時だけ記録する。既存ユーザーの初回表示は対象外。
+        const previous = queryClient.getQueryData<SidebarWorkItem[]>(queryKey)
+        if (previous?.length === 0 && rows.length > 1 && typeof localStorage !== 'undefined') {
+          const through = rows.reduce((latest, row) => row.registeredAt && row.registeredAt > latest ? row.registeredAt : latest, '')
+          try {
+            localStorage.setItem(initialImportKey, through)
+          }
+          catch (error) {
+            console.warn('初回取り込み日時を保存できませんでした', error)
+          }
+        }
         return updates.reduce((items, apply) => apply(items), rows)
       }
       finally {

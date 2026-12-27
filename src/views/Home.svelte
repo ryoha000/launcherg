@@ -1,5 +1,7 @@
 <script lang='ts'>
-  import { derived } from 'svelte/store'
+  import { tick } from 'svelte'
+  import { derived, get } from 'svelte/store'
+  import HomeRows from '@/components/Home/HomeRows.svelte'
   import MemoLinks from '@/components/Home/MemoLinks.svelte'
   import Button from '@/components/UI/Button.svelte'
   import VirtualScroller from '@/components/UI/VirtualScroller.svelte'
@@ -18,15 +20,28 @@
     const byId = new Map($scoped.filter(work => ids.has(work.id)).map(work => [work.id, work]))
     return memoIds.map(id => byId.get(id)).filter(work => work !== undefined)
   })
+  const filtered = $derived($hiddenOnly || !!$query.trim() || $attributes.some(attr => attr.enabled))
+  let heading: HTMLDivElement
+  let previousOrder = get(order)
+  $effect(() => {
+    if (previousOrder !== $order) {
+      previousOrder = $order
+      void tick().then(() => heading?.scrollIntoView({ block: 'start' }))
+    }
+  })
+
   const scrollKey = $derived(JSON.stringify([$hiddenOnly, $query, $order, $attributes.filter(attr => attr.enabled).map(attr => attr.key)]))
 </script>
-<VirtualScroller className='p-8'>
+<VirtualScroller {scrollKey} className='p-8'>
   {#snippet topElement()}
-    <div class='mb-6 space-y-6'>
-      <div class='flex items-center justify-between gap-4'>
-        <div>
-          <h1 class='text-(h2 text-primary) font-semibold'>{$hiddenOnly ? '非表示のゲーム' : 'ゲーム一覧'}</h1>
-          <p class='mt-1 text-(body2 text-secondary)'>
+    {#if !filtered && $scoped.length}
+      <HomeRows works={$scoped} />
+    {/if}
+    <div class='mb-4 space-y-3'>
+      <div bind:this={heading} class='flex flex-wrap scroll-mt-5 items-center justify-between gap-2'>
+        <div class='flex flex-wrap items-baseline gap-x-3'>
+          <h1 class='text-(h3 text-primary) font-semibold'>{$hiddenOnly ? '非表示のゲーム' : filtered ? 'ゲーム一覧' : 'すべてのゲーム'}</h1>
+          <p class='text-(body2 text-secondary)'>
             {#if $flattenShown.length < $scoped.length}
               全{$scoped.length}本中{$flattenShown.length}本
             {:else}
@@ -53,7 +68,7 @@
       {:else if !$flattenShown.length}
         <p class='text-(body text-secondary)'>条件に一致するゲームがありません。</p>
       {/if}
-      {#if hasMemos}
+      {#if hasMemos && !filtered}
         <details bind:open={showMemos} class='text-(body2 text-secondary)'>
           <summary class='cursor-pointer'>ゲームのメモ</summary>
           {#if showMemos}
@@ -63,7 +78,7 @@
       {/if}
     </div>
   {/snippet}
-  {#snippet children({ containerHeight, contentsWidth, contentsScrollY, setVirtualHeight, contentsScrollTo })}
-    <VirtualScrollerMasonry elements={flattenShown} {scrollKey} {setVirtualHeight} {contentsScrollY} {contentsWidth} {containerHeight} {contentsScrollTo} />
+  {#snippet children({ containerHeight, contentsWidth, contentsScrollY, setVirtualHeight })}
+    <VirtualScrollerMasonry elements={flattenShown} {setVirtualHeight} {contentsScrollY} {contentsWidth} {containerHeight} />
   {/snippet}
 </VirtualScroller>
