@@ -1,10 +1,11 @@
 <script lang='ts'>
   import { route } from '@mateothegreat/svelte5-router'
   import { convertFileSrc } from '@tauri-apps/api/core'
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import PlayRecording from '@/components/PlayRecording.svelte'
   import { usePlayRecords, useRecording } from '@/lib/data/queries/play'
-  import { dateKey, duration, interruption, sum, summarize } from '@/lib/playHistory'
+  import { ratingProfile } from '@/lib/data/queries/ratings'
+  import { dateKey, duration, interruption, reviewsByDay, sum, summarize } from '@/lib/playHistory'
   import { ROUTE_REGISTRY } from '@/router/const'
   import { historyView as view } from '@/store/playHistory'
   import { sidebarWorks } from '@/store/sidebarWorks'
@@ -14,8 +15,11 @@
   const records = usePlayRecords()
   const works = $derived(new Map($sidebarWorks.filter(w => !w.isHidden).map(w => [w.id, w])))
   const work = $derived(works.get($view.workId))
-  const rows = $derived(($records.data ?? []).filter(r => works.has(r.workId)))
   let today = $state(dateKey(new Date()))
+  const reviews = $derived(reviewsByDay($ratingProfile?.ratings ?? [], $sidebarWorks, work))
+  const reviewDates = $derived([...reviews.keys()].filter(day => day <= today).sort().reverse())
+  const selectedReviews = $derived(reviews.get($view.day) ?? [])
+  const rows = $derived(($records.data ?? []).filter(r => works.has(r.workId)))
   const year = $derived(Number($view.month.slice(0, 4)))
   const month = $derived(Number($view.month.slice(5)))
   const prefix = $derived($view.period === '月' ? $view.month : $view.period === '年' ? String(year) : '')
@@ -52,6 +56,16 @@
   function filter(id: string) {
     $view.workId = id
     scroller.scrollTop = 0
+  }
+
+  async function selectDay(day: string) {
+    if (day && !day.startsWith($view.month))
+      select('月', day.slice(0, 7))
+    $view.day = day
+    if (reviews.has(day)) {
+      await tick()
+      scroller?.querySelector('.review')?.scrollIntoView({ block: 'nearest' })
+    }
   }
 </script>
 
@@ -102,16 +116,32 @@
           {#each ['日', '月', '火', '水', '木', '金', '土'] as label}<small>{label}</small>{/each}
           {#each calendar as day, i}
             {@const seconds = stats.days.get(day) ?? 0}
-            {@const label = `${month}月${i + 1}日 ${duration(seconds)}`}
-            <button class:today={day === today} aria-label={label} title={label} aria-pressed={$view.day === day}
+            {@const posts = reviews.get(day)}
+            {@const label = `${month}月${i + 1}日 ${duration(seconds)}${posts ? ` 感想${posts.length}件` : ''}`}
+            <button class:today={day === today} aria-label={label} title={posts ? [label, ...posts.map(r => `${r.title} · ${r.score}点`)].join('\n') : label} aria-pressed={$view.day === day}
                     disabled={day > today} style:grid-column-start={i ? undefined : new Date(year, month - 1, 1).getDay() + 1}
                     style:background={colors[seconds ? Math.min(4, 1 + Math.floor(seconds / 3600)) : 0]}
-                    onclick={() => $view.day = $view.day === day ? '' : day}>
-              {i + 1}{#if seconds}<span>{duration(seconds, true)}</span>{/if}
+                    onclick={() => selectDay($view.day === day ? '' : day)}>
+              <span class='day-number'>{i + 1}{#if posts}<span aria-hidden='true' class='review-icon i-material-symbols-chat-bubble-rounded'></span>{/if}</span>
+              {#if seconds}<span class='time'>{duration(seconds, true)}</span>{/if}
             </button>
           {/each}
         </div>
-        <div class='scale'>0分{#each colors as color}<i style:background={color}></i>{/each}3時間以上</div>
+        <div class='scale'>
+          {#if reviewDates.length}
+            <label class='review-dates'>
+              <span aria-hidden='true' class='review-icon i-material-symbols-chat-bubble-rounded'></span>
+              <select aria-label='感想の投稿日に移動' value={reviews.has($view.day) ? $view.day : ''} onchange={e => selectDay(e.currentTarget.value)}>
+                <option value=''>感想の投稿日</option>
+                {#each reviewDates as day}
+                  {@const posts = reviews.get(day)!}
+                  <option value={day}>{day.replaceAll('-', '/')} · {posts[0].title}{posts.length > 1 ? ` ほか${posts.length - 1}件` : ''}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          0分{#each colors as color}<i style:background={color}></i>{/each}3時間以上
+        </div>
       {:else if bars.length}
         <div class='bars'>
           {#each bars as bar}
@@ -129,13 +159,23 @@
       <section class='breakdown'>
         {#if $view.day}
           <div class='heading'>
-            <h2>{month}月{Number($view.day.slice(8))}日 {duration(sum(entries))}</h2>
+            <h2>{month}月{Number($view.day.slice(8))}日 {entries.length ? duration(sum(entries)) : ''}</h2>
             <button class='control' onclick={() => $view.day = ''}>月全体に戻る</button>
           </div>
         {:else}
           <h2>{work ? 'プレイ履歴' : '作品別のプレイ時間'}</h2>
         {/if}
-        {#if !entries.length}
+        {#if selectedReviews.length}
+          <section class='reviews' aria-label='批評空間の一言感想'>
+            {#each selectedReviews as review (review.id)}
+              <article class='review'>
+                <div><span aria-hidden='true' class='review-icon i-material-symbols-chat-bubble-rounded'></span>一言感想 <b>{review.title}</b><em>{review.score}点</em></div>
+                <p>{review.comment}</p>
+              </article>
+            {/each}
+          </section>
+        {/if}
+        {#if !entries.length && !selectedReviews.length}
           <p class='empty'>{!rows.length && $recording.data ? '次にLaunchergからゲームを起動すると、ここにプレイ時間が残ります。' : prefix || $view.day ? `この${$view.day ? '日' : $view.period}の記録はありません。` : 'まだ記録はありません。'}</p>
         {:else if $view.day || work}
           {#each entries as entry}
@@ -207,7 +247,18 @@
   .calendar small { text-align:center; }
   .calendar button { display:flex;align-items:center;justify-content:space-between;padding:0 9px;font-size:13px;height:clamp(34px,5.3cqw,46px); }
   .calendar button:hover:enabled { filter:brightness(1.22); }
-  .calendar span { font-size:12px;font-weight:600; }
+  .calendar .time { font-size:12px;font-weight:600; }
+  .day-number, .review-dates, .review div { display:flex;align-items:center;gap:5px; }
+  .review-icon { color:#ffda91;width:14px;height:14px;flex:none; }
+  .day-number .review-icon { filter:drop-shadow(0 1px 1px #10203080); }
+  .review-dates { margin-right:auto;min-width:0;max-width:45%;font-size:12px; }
+  .review-dates select { background:#222830;color:#ffda91;min-width:0;text-overflow:ellipsis;cursor:pointer;padding:3px 0; }
+  .reviews { margin-top:12px;display:grid;gap:8px; }
+  .review { padding:12px 14px;border-radius:8px;background:#2b323d;overflow-wrap:anywhere;scroll-margin-bottom:16px; }
+  .review div { color:#ffda91;font-size:12px;flex-wrap:wrap; }
+  .review b { color:#e5ecf5;font-size:14px;font-weight:500;margin-inline:4px; }
+  .review em { margin-left:auto;font-size:14px;font-weight:600;font-style:normal; }
+  .review p { margin-top:6px;white-space:pre-wrap;line-height:1.7; }
   .calendar .today { box-shadow:inset 0 0 0 1px #80ddbe; }
   .calendar [aria-pressed=true] { outline:2px solid white; }
   .scale { justify-content:flex-end;gap:4px;margin-top:9px;font-size:11px; }
@@ -230,9 +281,15 @@
   .empty,.more { display:block;text-align:center;margin:16px auto;padding:12px; }
   .note { margin-top:16px; }
   h2 + .rank { margin-top:6px; }
+  @container (max-width:680px) {
+    .calendar button { padding:0 5px; }
+    .day-number { gap:2px; }
+  }
   @container (max-width:575px) {
-    .calendar button { justify-content:center; }
-    .calendar span,.bars span { display:none; }
+    .calendar button { justify-content:center;padding:0; }
+    .calendar .time,.bars span { display:none; }
+    .day-number .review-icon { width:11px;height:11px; }
+    .scale { flex-wrap:wrap; }
     .summary div+div { padding-left:3cqw; }
     .rank { gap:7px;padding-inline:0; }
     .rank span:last-child { min-width:70px; }

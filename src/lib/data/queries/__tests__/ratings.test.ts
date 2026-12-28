@@ -36,7 +36,7 @@ describe('批評空間との連携', () => {
   it('最終同期から1日経過した時だけ自動で再取得する', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(profile.updated)
-    vi.stubGlobal('localStorage', { setItem: vi.fn() })
+    vi.stubGlobal('localStorage', { setItem: vi.fn(), getItem: () => null })
     ratingProfile.set(profile)
     vi.mocked(scrapeRatings).mockResolvedValue(profile)
     const stop = startRatingSync()
@@ -45,5 +45,29 @@ describe('批評空間との連携', () => {
     await vi.advanceTimersByTimeAsync(3600000)
     expect(scrapeRatings).toHaveBeenCalledOnce()
     stop()
+  })
+
+  it('自動同期の失敗後は再起動しても24時間空け、手動同期はその間も受け付ける', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(profile.updated + 86400000)
+    const data = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      setItem: (key: string, value: string) => data.set(key, value),
+      getItem: (key: string) => data.get(key) ?? null,
+    })
+    ratingProfile.set(profile)
+    vi.mocked(scrapeRatings).mockRejectedValue(new Error('通信失敗'))
+    const stop = startRatingSync()
+    await vi.advanceTimersByTimeAsync(3600000)
+    stop()
+    const restart = startRatingSync()
+    await vi.advanceTimersByTimeAsync(22 * 3600000)
+    expect(scrapeRatings).toHaveBeenCalledOnce()
+    await syncRatings(profile.username)
+    expect(scrapeRatings).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(3600000)
+    expect(scrapeRatings).toHaveBeenCalledTimes(3)
+    expect(get(ratingProfile)).toEqual(profile)
+    restart()
   })
 })

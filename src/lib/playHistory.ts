@@ -1,4 +1,22 @@
-import type { PlayRecord } from '@/lib/command'
+import type { PlayRecord, WorkListItemVm } from '@/lib/command'
+import type { Rating } from '@/lib/ratings'
+import { visibleRatings } from '@/lib/ratings'
+
+export function reviewsByDay(ratings: Rating[], works: WorkListItemVm[], work?: WorkListItemVm) {
+  const days = new Map<string, Rating[]>()
+  for (const rating of visibleRatings(ratings, works)) {
+    if (work && work.erogamescapeId !== rating.id)
+      continue
+    if (!rating.comment.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(rating.date))
+      continue
+    const reviews = days.get(rating.date)
+    if (reviews)
+      reviews.push(rating)
+    else
+      days.set(rating.date, [rating])
+  }
+  return days
+}
 
 export function duration(seconds: number, compact = false) {
   const m = Math.floor(seconds / 60)

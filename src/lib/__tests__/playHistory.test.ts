@@ -1,6 +1,6 @@
 import type { PlayRecord } from '../command'
 import { expect, it } from 'vitest'
-import { duration, interruption, summarize } from '../playHistory'
+import { duration, interruption, reviewsByDay, summarize } from '../playHistory'
 
 const record: PlayRecord = {
   workId: 'a',
@@ -19,6 +19,31 @@ const rows = [
   { ...record, day: '2027-01-01', workId: 'b', session: '2', seconds: 67 },
   { ...record, day: '', started: false, legacy: true, session: '3', seconds: 120 },
 ]
+
+const review = { id: 1, title: '春', score: 0, brand: '', median: null, writers: [], comment: '一言', date: '2026-02-14' }
+const games = [
+  { id: 'a', title: '春', erogamescapeId: 1 },
+  { id: 'b', title: '夏', erogamescapeId: 2, isHidden: true },
+  { id: 'c', title: '秋' },
+]
+
+it('一言感想を日付別にまとめ、非表示作品・日付なし・点数のみの評価を除く', () => {
+  const unowned = { ...review, id: 3, title: '冬' }
+  const indexed = reviewsByDay([
+    review,
+    { ...review, id: 2 },
+    unowned,
+    { ...review, id: 4, date: '' },
+    { ...review, id: 5, comment: '  ' },
+  ], games)
+  expect([...indexed]).toEqual([[review.date, [review, unowned]]])
+})
+
+it('作品別のカレンダーにはその作品の感想だけを出す', () => {
+  const ratings = [review, { ...review, id: 3 }]
+  expect(reviewsByDay(ratings, games, games[0]).get(review.date)).toEqual([review])
+  expect(reviewsByDay(ratings, games, games[2]).size).toBe(0)
+})
 
 it('日をまたぐプレイは開始日に一度だけ数え、秒数を足してから分にする', () => {
   const stats = summarize(rows, '2027-01')

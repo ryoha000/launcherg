@@ -7,7 +7,7 @@
 
 <section class='space-y-3'>
   <h2 class='font-medium'>批評空間と連携</h2>
-  <p class='text-(body2 text-secondary)'>公開されている点数と一言感想をこの端末に保存し、1日ごとに自動で同期します。おすすめには批評空間の公開統計も使います。所持作品との照合や感想の分析は端末内で行います。</p>
+  <p class='text-(body2 text-secondary)'>公開されている点数と一言感想をこの端末に保存します。自動同期は失敗時も含めて24時間に1回までです。プレイ記録のカレンダーは保存済みの感想を表示します。おすすめに使う公開統計は別途取得し、所持作品との照合は端末内で行います。</p>
   <form class='flex flex-wrap items-center gap-2' onsubmit={(event) => {
     event.preventDefault()
     void syncRatings(username)

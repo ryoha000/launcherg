@@ -796,6 +796,9 @@ try {
     const moduleUrl = path => performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === path)?.name ?? path
     const { ratingProfile } = await import(moduleUrl('/src/lib/data/queries/ratings.ts'))
     const { workList } = await import(moduleUrl('/src/lib/data/queries/workList.ts'))
+    const { dateKey } = await import('/src/lib/playHistory.ts')
+    const now = new Date()
+    const day = dateKey(new Date(now.getFullYear(), now.getMonth() - 1, 7))
     const brand = '春 & 夏'
     const works = Array.from({ length: 45 }, (_, index) => ({
       id: 'rec-' + index, title: '候補' + index, brandname: brand, erogamescapeId: index + 100,
@@ -806,7 +809,7 @@ try {
       username: 'test', updated: Date.now(), writersIncomplete: false,
       ratings: [95, 90, 40].map((score, i) => ({
         id: i + 1, title: '評価済み' + i, score, median: 70, brand: i === 2 ? '秋' : brand,
-        writers: i === 2 ? [] : [10], date: '', comment: '',
+        writers: i === 2 ? [] : [10], date: i === 2 ? '2020-01-01' : day, comment: ['余韻が残る作品でした。', '音楽が印象的。', 'また遊びたい。'][i],
       })),
       writers: [{ id: 10, name: '脚本家', games: works.map(w => w.erogamescapeId) }],
     })
@@ -861,6 +864,27 @@ try {
   assert.equal(await scrollTop(), topBeforeSwitch)
   assert.equal(await page.locator('.group:has([data-tab-icon])').getByText('おすすめ', { exact: true }).count(), 1)
   console.log('PASS: 理由別の一覧から戻ると、元のダイアログと一覧のスクロール位置を復元')
+  const httpRequests = () => page.evaluate(() => window.fixture.calls.filter(c => c.command.startsWith('plugin:http|')).length)
+  const beforeCalendar = await httpRequests()
+  await history.click()
+  await area.getByRole('button', { name: '月', exact: true }).click()
+  await button('今月').click()
+  await button('前の月').click()
+  await area.getByRole('button', { name: /月7日 0分 感想2件/ }).click()
+  const posts = area.getByRole('region', { name: '批評空間の一言感想' })
+  await posts.getByText('余韻が残る作品でした。').waitFor()
+  assert.equal(await posts.locator('article').count(), 2)
+  assert.equal(await posts.getByText('95点').count(), 1)
+  assert.equal(await area.locator('.empty').count(), 0)
+  await page.screenshot({ animations: 'disabled', path: output + '/16-calendar-reviews.png' })
+  await page.setViewportSize({ width: 800, height: 600 })
+  await area.getByLabel('感想の投稿日に移動').selectOption('2020-01-01')
+  await posts.getByText('また遊びたい。').waitFor()
+  await area.getByText('2020年1月', { exact: true }).waitFor()
+  assert.ok(await area.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.equal(await httpRequests(), beforeCalendar, 'カレンダーの表示や日付の移動で批評空間へ再接続しない')
+  await page.screenshot({ animations: 'disabled', path: output + '/17-calendar-reviews-small.png' })
+  console.log('PASS: 記録オフの日も保存済みの感想を日付別に表示し、過去の投稿日へ移動できる')
   await cdp.detach()
   assert.deepEqual(errors, [])
   console.log('PASS: プレイ記録の初期オフ、設定連動、期間と日付、作品別集計と詳細、タブ復元')

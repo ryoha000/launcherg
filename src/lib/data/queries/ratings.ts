@@ -6,6 +6,7 @@ import { queryKeys } from '@/lib/data/queryKeys'
 import { scrapeRatings } from '@/lib/scrape/scrapeRatings'
 
 const storageKey = 'erogamescape-ratings-v1'
+const lastAttemptKey = 'erogamescape-ratings-last-attempt'
 const day = 86_400_000
 
 function readProfile(): RatingProfile | null {
@@ -56,15 +57,27 @@ export async function syncRatings(username: string) {
 }
 
 export function startRatingSync() {
+  let lastAttempt = 0
+  try {
+    lastAttempt = Number(localStorage.getItem(lastAttemptKey)) || 0
+  }
+  catch { /* 保存領域を使えない場合も、起動中は再試行を抑える。 */ }
+
   function refresh() {
     const profile = get(ratingProfile)
-    if (!profile)
+    if (!profile || get(syncingRatings))
       return
-    // 旧版のキャッシュには高評価のシナリオ担当しか含まれていない。
-    const known = new Set(profile.writers.map(w => w.id))
-    const needsWriters = !profile.writersIncomplete && profile.ratings.some(r => r.writers.some(id => !known.has(id)))
-    if (needsWriters || Date.now() - profile.updated >= day)
-      void syncRatings(profile.username)
+    const now = Date.now()
+    if (now - Math.max(profile.updated, lastAttempt) < day)
+      return
+
+    // 取得失敗後の毎時チェックや再起動でも、次の自動同期まで24時間空ける。
+    lastAttempt = now
+    try {
+      localStorage.setItem(lastAttemptKey, String(now))
+    }
+    catch { /* メモリ内の時刻を使う。 */ }
+    void syncRatings(profile.username)
   }
   refresh()
   const timer = setInterval(refresh, 3_600_000)
@@ -75,6 +88,7 @@ export function unlinkRatings() {
   if (get(syncingRatings))
     return
   localStorage.removeItem(storageKey)
+  localStorage.removeItem(lastAttemptKey)
   ratingProfile.set(null)
   ratingError.set('')
 }
