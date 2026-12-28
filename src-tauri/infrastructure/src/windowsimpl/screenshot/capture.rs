@@ -21,8 +21,8 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     TRUE
 }
 
-fn child_process_ids(parent: u32) -> anyhow::Result<HashSet<u32>> {
-    let mut children = HashSet::new();
+pub(crate) fn process_tree() -> anyhow::Result<std::collections::HashMap<u32, u32>> {
+    let mut children = std::collections::HashMap::new();
     let mut entry = PROCESSENTRY32W {
         dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
@@ -34,9 +34,7 @@ fn child_process_ids(parent: u32) -> anyhow::Result<HashSet<u32>> {
         let _owner = OwnedHandle::from_raw_handle(snapshot.0 as *mut _);
         Process32FirstW(snapshot, &mut entry)?;
         loop {
-            if entry.th32ParentProcessID == parent {
-                children.insert(entry.th32ProcessID);
-            }
+            children.insert(entry.th32ProcessID, entry.th32ParentProcessID);
             match Process32NextW(snapshot, &mut entry) {
                 Ok(()) => (),
                 Err(err) if err.code() == ERROR_NO_MORE_FILES.to_hresult() => break,
@@ -45,6 +43,13 @@ fn child_process_ids(parent: u32) -> anyhow::Result<HashSet<u32>> {
         }
     }
     Ok(children)
+}
+
+fn child_process_ids(parent: u32) -> anyhow::Result<HashSet<u32>> {
+    Ok(process_tree()?
+        .into_iter()
+        .filter_map(|(id, p)| (p == parent).then_some(id))
+        .collect())
 }
 
 fn is_capturable(hwnd: HWND) -> bool {

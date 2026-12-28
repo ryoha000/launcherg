@@ -7,6 +7,7 @@ pub mod integration_activity;
 pub mod matcher;
 pub mod native_host_logs;
 pub mod notification;
+pub mod play;
 pub mod scan;
 pub mod storage_paths;
 pub mod utils;

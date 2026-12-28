@@ -7,6 +7,7 @@ pub mod image_queue_worker;
 mod image_resize;
 pub mod local_file_system;
 pub mod native_messaging;
+pub mod play;
 pub mod pubsubimpl;
 pub mod save_path_resolver;
 pub mod sqliterepository;

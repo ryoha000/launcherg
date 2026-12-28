@@ -14,6 +14,7 @@
   const { isMaximized, isFocused, initialize, cleanup, minimize, close, toggleMaximize } = useWindow()
 
   const helpPath = buildPath(ROUTE_REGISTRY.find(r => r.kind === 'help')!)
+  const historyPath = buildPath(ROUTE_REGISTRY.find(r => r.kind === 'play-history')!)
   const settingsPath = buildPath(ROUTE_REGISTRY.find(r => r.kind === 'settings')!)
 
   onMount(() => {
@@ -28,6 +29,9 @@
   <div data-tauri-drag-region class='h-full'></div>
   <div class='ml-auto h-full flex items-center'>
     <InstallationCenter />
+    <button class='tool' title='プレイ記録' aria-label='プレイ記録' onclick={() => goto(historyPath)}>
+      <span class='i-material-symbols-bar-chart-rounded h-5 w-5' aria-hidden='true'></span>
+    </button>
     <button class='tool' title='ヘルプ' aria-label='ヘルプ' onclick={() => goto(helpPath)}>
       <span class='i-material-symbols-help-outline-rounded h-5 w-5' aria-hidden='true'></span>
     </button>

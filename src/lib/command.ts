@@ -1,6 +1,22 @@
 import type { AllGameCacheOne } from '@/lib/types'
 import { invoke } from '@tauri-apps/api/core'
 
+export interface PlayRecord {
+  workId: string
+  session: string
+  day: string
+  first: string | null
+  last: string | null
+  seconds: number
+  active: boolean
+  started: boolean
+  legacy: boolean
+}
+
+export const commandGetPlayRecords = (workId?: string) => invoke<PlayRecord[]>('get_play_records', { workId })
+export const commandGetPlayRecording = () => invoke<boolean>('get_play_recording')
+export const commandSetPlayRecording = (enabled: boolean) => invoke<boolean>('set_play_recording', { enabled })
+
 export async function commandCreateElementsInPc(exploreDirPaths: string[], useCache: boolean) {
   return await invoke<string[]>('create_elements_in_pc', {
     exploreDirPaths,

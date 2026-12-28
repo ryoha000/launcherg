@@ -5,6 +5,7 @@
   import Table from '@/components/UI/Table.svelte'
   import Actions from '@/components/Work/Actions.svelte'
   import LinkToSidebar from '@/components/Work/LinkToSidebar.svelte'
+  import WorkRecord from '@/components/Work/WorkRecord.svelte'
   import { EROGAMESCAPE_BASE_URL } from '@/lib/erogamescape'
   import { seiya } from '@/store/seiya'
 
@@ -25,7 +26,7 @@
       component: LinkToSidebar,
     },
     { label: '発売日', value: workInformation?.sellday ?? '不明' },
-    { label: '平均プレイ時間', value: `${workInformation?.statistics.playTime ?? '不明'}` },
+    { label: '平均プレイ時間（ErogameScape）', value: `${workInformation?.statistics.playTime ?? '不明'}` },
     { label: '中央値', value: `${workInformation?.statistics.median ?? '不明'}` },
     { label: 'データ数', value: `${workInformation?.statistics.count ?? '不明'}` },
   ])
@@ -34,6 +35,9 @@
 <div class='max-w-full space-y-4'>
   <div class='text-(h1 text-primary) font-bold'>{workDetail.title}</div>
   <Actions {workDetail} id={workDetail.id} autoPlay={autoPlay} />
+  {#if !workDetail.isHidden}
+    {#key workDetail.id}<WorkRecord id={workDetail.id} lastPlayAt={workDetail.lastPlayAt} />{/key}
+  {/if}
   <div class='flex items-center'>
     {#if workInformation?.officialHomePage}<LinkButton href={workInformation.officialHomePage} text='公式サイト' withIcon />{/if}
     {#if workInformation?.erogamescapeId}

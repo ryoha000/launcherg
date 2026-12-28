@@ -30,6 +30,9 @@ const bootstrap = String.raw`
   mockIPC(async (command, args) => {
     const f = window.fixture; f.calls.push({ command, args });
     switch (command) {
+      case 'get_play_recording': return !!f.recording;
+      case 'set_play_recording': f.recording = args.enabled; return f.recording;
+      case 'get_play_records': return structuredClone((f.records || []).filter(r => !args.workId || args.workId === r.workId));
       case 'get_integration_activity': return structuredClone(f.activity);
       case 'get_storage_settings': return structuredClone(f.settings);
       case 'set_storage_settings': f.settings = args.settings; return structuredClone(f.settings);
@@ -624,7 +627,59 @@ try {
   await page.waitForFunction(() => document.querySelector('.backface-hidden').clientHeight > 0)
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   assert.equal(await scroller.evaluate(el => el.scrollTop), scrollBefore, '作品からホームに戻ったときに元の位置を復元する')
+  const history = page.locator('button[title="プレイ記録"]')
+  const toggle = page.getByRole('switch', { name: 'プレイ時間を自動で記録する' })
+  await history.click()
+  await toggle.waitFor()
+  assert.equal(await toggle.isChecked(), false)
+  await page.waitForFunction(() => !document.querySelector('.toastify'))
+  await page.screenshot({ animations: 'disabled', path: output + '/13-recording-off.png' })
+  await page.evaluate(async () => {
+    const f = window.fixture
+    const { dateKey } = await import('/src/lib/playHistory.ts')
+    const d = new Date()
+    f.records = Array.from({ length: 22 }, (_, i) => ({
+      workId: f.works[i % 5].id, day: dateKey(new Date(d.getFullYear(), d.getMonth() - 1, 26 - i)),
+      seconds: [7200, 5700, 4500, 2100, 1500, 10800, 3300][i % 7],
+      session: String(i), started: true, active: false, legacy: false, first: '19:00:00', last: '22:00:00',
+    }))
+  })
+  await toggle.click()
+  await toggle.waitFor({ state: 'detached' })
+  await button('前の月').click()
+  await button('ほか1本を表示').waitFor({ timeout: 5000 })
+  const area = page.locator('.history')
+  assert.ok(await area.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await page.screenshot({ animations: 'disabled', path: output + '/14-records-small.png' })
+  await page.setViewportSize({ width: 1280, height: 940 })
+  await area.locator('img').first().waitFor({ state: 'detached' })
+  await page.screenshot({ animations: 'disabled', path: output + '/15-records-month.png' })
+  await area.getByRole('button', { name: /月26日.*2時間$/ }).click()
+  await page.getByText('中断 1時間', { exact: true }).waitFor()
+  await button('月全体に戻る').click()
+  await button('ほか1本を表示').click()
+  assert.equal(await area.locator('.rank').count(), 5)
+  await area.locator('.rank').first().click()
+  await area.getByText('起動回数').waitFor()
+  await button('全作品へ').click()
+  await area.getByRole('button', { name: '累計', exact: true }).click()
+  await area.locator('.bars button').first().click()
+  assert.equal(await area.locator('.bars button').count(), 12)
+  await area.locator('.bars button:has(span)').first().click()
+  await area.locator('.rank').first().click()
+  await area.getByRole('link', { name: '作品詳細' }).click()
+  await page.getByRole('button', { name: /自分の記録.*累計/ }).click()
+  await button('全作品へ').waitFor()
+  await settings.click()
+  await toggle.waitFor()
+  assert.equal(await toggle.isChecked(), true)
+  await toggle.click()
+  await page.waitForFunction(() => !window.fixture.recording)
+  await history.click()
+  await toggle.waitFor()
+  await area.getByText('プレイ履歴', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
+  console.log('PASS: プレイ記録の初期オフ、設定連動、期間と日付、作品別集計と詳細、タブ復元')
   console.log('PASS: ホームの表示件数、表紙の縦横比、直接起動、絞り込み、並び替えとスクロール復元')
   console.log('PASS: empty library → unified add → one shared extension setup → both stores; install destination → waiting → progress → failure/retry → playable; implemented settings only; all tab icons rendered with sufficient contrast')
   console.log('Screenshots: ' + output)

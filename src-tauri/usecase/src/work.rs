@@ -15,6 +15,12 @@ use domain::windows::{shell_link::ShellLink as ShellLinkTrait, WindowsExt};
 use domain::works::WorkDetails;
 use std::marker::PhantomData;
 
+pub struct LaunchedWork {
+    pub pid: Option<u32>,
+    pub work_id: String,
+    pub shortcut: String,
+}
+
 #[derive(new)]
 pub struct WorkUseCase<M, R, W, RS>
 where
@@ -78,7 +84,7 @@ where
         &self,
         is_run_as_admin: bool,
         work_lnk_id: i32,
-    ) -> anyhow::Result<Option<u32>> {
+    ) -> anyhow::Result<LaunchedWork> {
         let lnk = self
             .manager
             .run(|repos| {
@@ -103,7 +109,7 @@ where
 
         // last_play_at を更新（起動成功時のみ）
         if pid.is_some() {
-            let work_id = lnk.work_id;
+            let work_id = lnk.work_id.clone();
             let _ = self
                 .manager
                 .run(|repos| {
@@ -117,7 +123,11 @@ where
                 .await;
         }
 
-        Ok(pid)
+        Ok(LaunchedWork {
+            pid,
+            work_id: lnk.work_id.value,
+            shortcut: lnk.lnk_path,
+        })
     }
 
     pub async fn get_parent_dmm_pack_key(

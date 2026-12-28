@@ -25,6 +25,12 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_log::{Target, TargetKind};
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--play-tracker")) {
+        if let Err(err) = infrastructure::play::run_worker() {
+            eprintln!("プレイ時間の計測を終了しました: {err}");
+        }
+        return;
+    }
     let mut builder = tauri::Builder::default();
 
     #[cfg(desktop)]
@@ -140,6 +146,9 @@ fn main() {
             commands::utils::get_default_import_dirs,
             commands::scan::scan_start,
             commands::utils::get_play_time_minutes,
+            commands::play::get_play_recording,
+            commands::play::set_play_recording,
+            commands::play::get_play_records,
             commands::erogamescape::upsert_erogamescape_information,
             commands::erogamescape::get_not_registered_erogamescape_information_ids,
             commands::works::set_works_hidden,

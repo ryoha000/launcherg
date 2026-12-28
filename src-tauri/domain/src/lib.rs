@@ -13,6 +13,7 @@ pub mod game_matcher;
 pub mod icon;
 pub mod native_host_log;
 pub mod network;
+pub mod play;
 pub mod process;
 pub mod pubsub;
 pub mod save_image_queue;

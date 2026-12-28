@@ -57,6 +57,7 @@ export function useLaunchWorkMutation() {
       return pid
     },
     onSuccess(pid, { workId }) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playRecords.all() })
       startProcessMap.update(processes => ({ ...processes, [workId]: pid }))
       const now = new Date()
       const lastPlayAt = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ')

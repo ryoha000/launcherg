@@ -5,6 +5,7 @@ import Help from '@/views/Help.svelte'
 import Home from '@/views/Home.svelte'
 import ImageQueue from '@/views/ImageQueue.svelte'
 import Memo from '@/views/Memo.svelte'
+import PlayHistory from '@/views/PlayHistory.svelte'
 import Settings from '@/views/Settings.svelte'
 import StoreMapped from '@/views/StoreMapped.svelte'
 import Work from '@/views/Work.svelte'
@@ -32,6 +33,13 @@ export const ROUTE_REGISTRY = [
       pathParamExtractor('id'),
       queryParamExtractor('gamename', v => `メモ - ${v}`),
     ),
+  },
+  {
+    kind: 'play-history',
+    pathTemplate: '/play-history',
+    component: PlayHistory,
+    icon: 'i-material-symbols-bar-chart-rounded',
+    tab: singletonTab('プレイ記録'),
   },
   {
     kind: 'settings',

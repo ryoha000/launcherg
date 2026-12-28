@@ -19,6 +19,7 @@ pub mod native_host_sync;
 mod native_host_sync_test;
 #[cfg(test)]
 mod native_messaging_mock;
+pub mod play;
 pub mod process;
 #[cfg(test)]
 mod repositorymock;

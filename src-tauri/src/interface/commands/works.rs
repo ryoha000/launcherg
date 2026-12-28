@@ -85,10 +85,18 @@ pub async fn launch_work(
     is_run_as_admin: bool,
     work_lnk_id: i32,
 ) -> anyhow::Result<Option<u32>, CommandError> {
-    Ok(modules
+    let tracking = infrastructure::play::prepare();
+    let launch = modules
         .work_use_case()
         .launch_work(is_run_as_admin, work_lnk_id)
-        .await?)
+        .await?;
+    let pid = launch.pid;
+    if let Some(start) = tracking {
+        if let Err(err) = infrastructure::play::enqueue(start, launch) {
+            log::warn!("ゲームの起動は成功しましたが、プレイ時間を記録できません: {err}");
+        }
+    }
+    Ok(pid)
 }
 
 #[tauri::command]
