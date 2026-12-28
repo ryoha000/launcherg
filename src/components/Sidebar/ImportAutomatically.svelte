@@ -91,7 +91,6 @@
     title='フォルダからゲームを追加'
     confirmText='ゲームを探して追加'
     cancelText='キャンセル'
-    fullmodal
     confirmDisabled={!$paths.length || !$paths.some(v => v.path) || isLoading()}
     onconfirm={handleConfirm}
   >
@@ -100,8 +99,9 @@
         <div class='text-(h4 text-primary) font-medium'>
           ゲームを探すフォルダ
         </div>
+        <!-- 既定フォルダの読み込み中も入力3行と追加ボタンの高さを確保する（9×3 + 2×3 + 8）。 -->
         <form
-          class='flex flex-col gap-2'
+          class='min-h-41 flex flex-col gap-2'
           onsubmit={preventDefault(handleAddEmptyPath)}
         >
           {#each $paths as path, i (path.id)}
@@ -130,7 +130,7 @@
             </div>
           {/each}
           <Button
-            appendClass='m-auto'
+            appendClass='mx-auto mt-auto'
             leftIcon='i-iconoir-plus'
             text='検索するフォルダを追加'
             type='submit'

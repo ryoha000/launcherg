@@ -13,7 +13,6 @@
     cancelText?: string
     withFooter?: boolean
     withContentPadding?: boolean
-    fullmodal?: boolean
     confirmDisabled?: boolean
     children?: import('svelte').Snippet
     footer?: import('svelte').Snippet
@@ -33,7 +32,6 @@
     cancelText = 'Cancel',
     withFooter = true,
     withContentPadding = true,
-    fullmodal = false,
     confirmDisabled = false,
     children,
     footer,
@@ -47,10 +45,9 @@
 <ModalBase
   {isOpen}
   panelClass={maxWidth || 'max-w-160'}
-  {fullmodal}
   {onclose}
 >
-  <div class='grid grid-rows-[min-content_1fr_min-content] max-h-[calc(100dvh-6rem)] min-h-0' class:h-full={fullmodal}>
+  <div class='grid grid-rows-[min-content_1fr_min-content] max-h-[calc(100dvh-6rem)] min-h-0'>
     <div
       class='flex items-center border-(b-1px border-primary solid) rounded-t-lg bg-bg-secondary {headerClass}'
       data-modal-header

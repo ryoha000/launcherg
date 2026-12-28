@@ -6,7 +6,6 @@
   interface Props {
     isOpen?: boolean
     panelClass?: string
-    fullmodal?: boolean
     children?: import('svelte').Snippet<[]>
     onclose?: () => void
   }
@@ -14,7 +13,6 @@
   const {
     isOpen = true,
     panelClass = '',
-    fullmodal = false,
     children,
     onclose,
   }: Props = $props()
@@ -45,13 +43,9 @@
       <div
         transition:scale={{ delay: 100, duration: 200 }}
         class='relative z-60 m-auto w-full {panelClass} overflow-hidden'
-        class:h-full={fullmodal}
         use:dialog.modal
       >
-        <div
-          class='max-h-full min-h-0 w-full border border-(border-primary solid) rounded-lg bg-bg-primary shadow'
-          class:h-full={fullmodal}
-        >
+        <div class='max-h-full min-h-0 w-full border border-(border-primary solid) rounded-lg bg-bg-primary shadow'>
           {@render children?.()}
         </div>
       </div>

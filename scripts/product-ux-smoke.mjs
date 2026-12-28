@@ -157,6 +157,31 @@ try {
   await page.getByRole('button', { name: 'Close modal', exact: true }).waitFor({ state: 'hidden' })
   assert.ok(await page.evaluate(() => window.fixture.calls.some(c => c.command === 'open_url' && c.args.url === 'https://dlsoft.dmm.co.jp/library/')))
   assert.equal(await page.evaluate(() => window.fixture.calls.filter(c => c.command === 'copy_extension_for_development').length), 1, 'Both stores must share one extension setup')
+  // フォルダ追加は3行まで高さを保ち、狭い画面では本文だけをスクロールする。
+  await page.getByRole('button', { name: '最初のゲームを追加', exact: true }).click()
+  await page.getByRole('button', { name: 'フォルダからまとめて追加' }).click()
+  const folderDialog = page.getByRole('dialog').filter({ hasText: 'フォルダからゲームを追加' })
+  const folderHeight = () => folderDialog.evaluate(dialog => dialog.offsetHeight)
+  const firstHeight = await folderHeight()
+  const addFolder = folderDialog.getByRole('button', { name: '検索するフォルダを追加' })
+  for (let i = 1; i <= 3; i++) {
+    await folderDialog.getByRole('textbox').last().fill('D:\\Games' + i)
+    await addFolder.click()
+    assert.equal(await folderDialog.getByRole('textbox').count(), i + 1)
+    if (i < 3) assert.equal(await folderHeight(), firstHeight, '3行まではダイアログの高さが変わらない')
+  }
+  assert.ok(await folderHeight() > firstHeight, '4行目からは内容に合わせて広がる')
+  await page.setViewportSize({ width: 800, height: 600 })
+  const confirmScan = folderDialog.getByRole('button', { name: 'ゲームを探して追加' })
+  const footerBox = await confirmScan.boundingBox()
+  assert.ok(footerBox && footerBox.y + footerBox.height <= 600, '実行ボタンが画面内に収まる')
+  const options = folderDialog.getByText('オプション', { exact: true })
+  const beforeScroll = await options.boundingBox()
+  await options.evaluate(element => element.scrollIntoView({ block: 'start' }))
+  assert.ok((await options.boundingBox()).y < beforeScroll.y, 'オプションまで本文をスクロールできる')
+  assert.deepEqual(await confirmScan.boundingBox(), footerBox, 'スクロールしても実行ボタンは移動しない')
+  await folderDialog.getByRole('button', { name: 'キャンセル' }).click()
+  await folderDialog.waitFor({ state: 'hidden' })
   // ゲーム一覧を狭い幅で読み込み、画面を広げるとカードの幅も再計算される。
   await page.setViewportSize({ width: 560, height: 600 })
   await page.evaluate(async () => {
