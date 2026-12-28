@@ -1,4 +1,7 @@
 export const queryKeys = {
+  ratings: (username: string) => ['ratings', username] as const,
+  recommendationCatalog: () => ['recommendationCatalog'] as const,
+  catalogCover: (id: number) => ['catalogCover', id] as const,
   playRecording: { all: () => ['playRecording'] as const },
   playRecords: {
     all: () => ['playRecords'] as const,

@@ -9,6 +9,7 @@
   import SortPopover from '@/components/Sidebar/SortPopover.svelte'
   import APopover from '@/components/UI/APopover.svelte'
   import ButtonBase from '@/components/UI/ButtonBase.svelte'
+  import { ratingProfile } from '@/lib/data/queries/ratings'
   import { sidebarWorks } from '@/store/sidebarWorks'
 
   const { hiddenOnly } = sidebarWorks
@@ -83,7 +84,7 @@
         {#if $hiddenOnly}
           <SearchAttribute label='非表示' enabled onclick={() => $hiddenOnly = false} />
         {/if}
-        {#each attributes as attribute (attribute.key)}
+        {#each attributes.filter(a => $ratingProfile || (a.key !== 'rated' && a.key !== 'unrated')) as attribute (attribute.key)}
           <SearchAttribute
             label={ATTRIBUTE_LABELS[attribute.key]}
             enabled={attribute.enabled}

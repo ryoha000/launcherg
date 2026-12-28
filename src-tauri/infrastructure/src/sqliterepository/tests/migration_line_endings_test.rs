@@ -1,52 +1,57 @@
-use super::{embedded, migration_runner};
+use super::{migration_runner, Config, ConfigDbType};
+use refinery::{Migration, Runner};
+use tempfile::NamedTempFile;
 
 #[test]
-fn v6_の改行違いだけを適用済み履歴に合わせる() {
-    let original = embedded::migrations::runner();
-    let v6 = original
-        .get_migrations()
-        .iter()
-        .find(|m| m.version() == 6)
-        .unwrap();
-    let lf_checksum = v6.checksum().to_string();
-    let crlf = refinery::Migration::unapplied(
-        &v6.to_string(),
-        &v6.sql()
-            .unwrap()
-            .replace("\r\n", "\n")
-            .replace('\n', "\r\n"),
-    )
-    .unwrap();
-    let crlf_checksum = crlf.checksum().to_string();
-    assert_ne!(lf_checksum, crlf_checksum);
-
-    for (history, expected) in [
-        (None, lf_checksum.as_str()),
-        (Some(lf_checksum.as_str()), lf_checksum.as_str()),
-        (Some(crlf_checksum.as_str()), crlf_checksum.as_str()),
-        (Some("123"), lf_checksum.as_str()),
-    ] {
-        let runner = migration_runner(history);
-        let actual = runner
-            .get_migrations()
-            .iter()
-            .find(|m| m.version() == 6)
-            .unwrap();
-        assert_eq!(actual.checksum().to_string(), expected);
-        assert_eq!(
-            actual.sql().unwrap().replace("\r\n", "\n"),
-            v6.sql().unwrap()
-        );
-        for migration in runner.get_migrations().iter().filter(|m| m.version() != 6) {
-            assert_eq!(
-                migration.checksum(),
-                original
-                    .get_migrations()
-                    .iter()
-                    .find(|m| m.version() == migration.version())
-                    .unwrap()
-                    .checksum()
-            );
-        }
+fn migration_runner_改行だけが異なる履歴に合わせて再適用しない() -> anyhow::Result<()> {
+    struct Case {
+        crlf_versions: &'static [u32],
+        changed_sql: bool,
     }
+    let cases = [
+        Case {
+            crlf_versions: &[],
+            changed_sql: false,
+        },
+        Case {
+            crlf_versions: &[1, 2, 3, 6, 7, 8, 9, 10, 11],
+            changed_sql: false,
+        },
+        Case {
+            crlf_versions: &[6, 7],
+            changed_sql: true,
+        },
+    ];
+    for case in cases {
+        let db = NamedTempFile::new()?;
+        let mut conf = Config::new(ConfigDbType::Sqlite).set_db_path(db.path().to_str().unwrap());
+        let fresh = migration_runner(&mut conf, false);
+        let mut previous = fresh.get_migrations().clone();
+        for migration in &mut previous {
+            let mut sql = migration.sql().unwrap().to_owned();
+            assert!(!sql.contains("\r\n"));
+            if case.crlf_versions.contains(&migration.version()) {
+                sql = sql.replace('\n', "\r\n");
+            }
+            if case.changed_sql && migration.version() == 7 {
+                sql.push_str("\r\nSELECT 1;\r\n");
+            }
+            *migration = Migration::unapplied(&migration.to_string(), &sql)?;
+        }
+        let previous = Runner::new(&previous);
+        previous.run(&mut conf)?;
+        let history = previous.get_applied_migrations(&mut conf)?;
+
+        // 差異を許可しない既定設定で実行し、改行以外の変更だけが検出されることを確認する。
+        let runner = migration_runner(&mut conf, true);
+        let result = runner.run(&mut conf);
+
+        if case.changed_sql {
+            assert!(result.is_err());
+        } else {
+            assert!(result?.applied_migrations().is_empty());
+        }
+        assert_eq!(runner.get_applied_migrations(&mut conf)?, history);
+    }
+    Ok(())
 }

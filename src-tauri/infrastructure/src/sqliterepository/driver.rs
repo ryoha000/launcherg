@@ -17,19 +17,39 @@ mod embedded {
     embed_migrations!("./src/migrations");
 }
 
-// V6 was distributed with both LF and CRLF line endings. Choose the identical
-// SQL representation that was recorded when this particular database applied it.
-fn migration_runner(v6_checksum: Option<&str>) -> refinery::Runner {
+fn migration_runner(conf: &mut Config, has_history: bool) -> refinery::Runner {
     let runner = embedded::migrations::runner();
+    let history = if has_history {
+        runner
+            .get_applied_migrations(conf)
+            .expect("failed to read migration history")
+    } else {
+        Vec::new()
+    };
     let mut migrations = runner.get_migrations().clone();
-    if let Some(migration) = migrations.iter_mut().find(|m| m.version() == 6) {
-        if let (Some(checksum), Some(sql)) = (v6_checksum, migration.sql()) {
-            let crlf_sql = sql.replace("\r\n", "\n").replace('\n', "\r\n");
-            let alternate = refinery::Migration::unapplied(&migration.to_string(), &crlf_sql)
-                .expect("embedded V6 migration has an invalid name");
-            if alternate.checksum().to_string() == checksum {
-                *migration = alternate;
-            }
+    for migration in &mut migrations {
+        let Some(sql) = migration.sql() else {
+            continue;
+        };
+        // 既存の作業ツリーに CRLF が残っていても、新規適用には LF を使う。
+        let lf = sql.replace("\r\n", "\n");
+        let name = migration.to_string();
+        let with_sql = |sql: &str| {
+            refinery::Migration::unapplied(&name, sql).expect("invalid embedded migration name")
+        };
+        if lf != sql {
+            *migration = with_sql(&lf);
+        }
+        let Some(applied) = history.iter().find(|m| m.version() == migration.version()) else {
+            continue;
+        };
+        if applied == migration {
+            continue;
+        }
+        // 旧版が CRLF で適用した場合だけ照合用の表現を合わせる。履歴は書き換えない。
+        let crlf = with_sql(&lf.replace('\n', "\r\n"));
+        if applied == &crlf {
+            *migration = crlf;
         }
     }
     refinery::Runner::new(&migrations)
@@ -78,18 +98,9 @@ impl Db {
         .fetch_one(&pool)
         .await
         .expect("failed to inspect migration history");
-        let v6_checksum: Option<String> = if has_history {
-            sqlx::query_scalar("SELECT checksum FROM refinery_schema_history WHERE version = 6 AND name = 'remove_remote_share_settings'")
-                .fetch_optional(&pool)
-                .await
-                .expect("failed to read V6 migration history")
-        } else {
-            None
-        };
-
         // migrate
         let mut conf = Config::new(ConfigDbType::Sqlite).set_db_path(&db_filename);
-        migration_runner(v6_checksum.as_deref())
+        migration_runner(&mut conf, has_history)
             .set_abort_divergent(false)
             .run(&mut conf)
             .unwrap();

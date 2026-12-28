@@ -12,6 +12,8 @@
     commandShowOsNotification,
   } from '@/lib/command'
   import { initializeLibraryCatalog, refreshPurchaseCatalog } from '@/lib/data/queries/libraryRefresh'
+  import { startRatingSync } from '@/lib/data/queries/ratings'
+  import { startRecommendationSync } from '@/lib/data/queries/recommendationCatalog'
   import { fetchWorkDetailsByWorkId } from '@/lib/data/queries/workDetails'
   import { fetchWorkLnks } from '@/lib/data/queries/workLnk'
   import { queryClient } from '@/lib/data/queryClient'
@@ -20,6 +22,7 @@
   import { useEvent } from '@/lib/event'
   import { runLocalMigrationV3 } from '@/lib/migrations/workCenteredV3'
   import { showErrorToast, showInfoToast } from '@/lib/toast'
+  import { onHistoryKeyDown, onHistoryMouseUp } from '@/router/navigation'
   import { routes } from '@/router/route'
   import { initialize, routeLoaded } from '@/store/tabs'
 
@@ -131,6 +134,9 @@
     void initializeLibraryCatalog().catch(error => console.error('作品カタログの更新に失敗しました', error))
   }
 
+  onMount(startRatingSync)
+  onMount(startRecommendationSync)
+
   onMount(() => {
     init()
     const appWindow = getCurrentWindow()
@@ -196,6 +202,8 @@
   })
 
 </script>
+
+<svelte:window onmouseup={onHistoryMouseUp} onkeydown={onHistoryKeyDown} />
 
 <main class='grid grid-rows-[auto_1fr] h-full w-full bg-(bg-primary) font-sans'>
   <QueryClientProvider client={queryClient}>

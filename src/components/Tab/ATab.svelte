@@ -1,8 +1,8 @@
 <script lang='ts'>
   import type { Tab } from '@/store/tabs'
 
-  import { goto } from '@mateothegreat/svelte5-router'
   import { ROUTE_REGISTRY } from '@/router/const'
+  import { navigateToTab } from '@/router/navigation'
   import { deleteTab } from '@/store/tabs'
   import { buildPath } from '@/store/tabs/schema'
 
@@ -31,11 +31,7 @@
 
   const navigate = () => {
     const d = ROUTE_REGISTRY.find(r => r.kind === tab.type)
-    if (tab.href)
-      return goto(tab.href)
-    if (!d)
-      return goto('/')
-    goto(buildPath(d, tab.workId))
+    navigateToTab(tab.href ?? (d ? buildPath(d, tab.workId) : '/'))
   }
 </script>
 
@@ -44,6 +40,7 @@
 <div
   onclick={navigate}
   onmousedown={closeWheelClick}
+  aria-current={selected ? 'page' : undefined}
 >
   <div
     class="group  h-10 max-w-60 flex cursor-pointer items-center gap-2 border-(b-1px r-1px border-primary solid) px-3 transition-all {selected

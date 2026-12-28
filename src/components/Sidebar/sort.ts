@@ -1,9 +1,12 @@
 import type { SidebarWorkItem, SidebarWorkItemsWithLabel } from '@/store/sidebarWorks'
+import { scoreBand } from '@/lib/ratings'
 
 export type SortOrder
   = `${(typeof SORT_ORDER_TYPES)[keyof typeof SORT_ORDER_TYPES]}-${(typeof SORT_ORDER_BY)[keyof typeof SORT_ORDER_BY]}`
 
 export const SORT_LABELS: { [key in SortOrder]: string } = {
+  'score-desc': '自分の点数が高い順',
+  'score-asc': '自分の点数が低い順',
   'gamename-asc': 'タイトル(昇順)',
   'gamename-desc': 'タイトル(降順)',
   'sellyear-asc': '発売年(昇順)',
@@ -19,6 +22,7 @@ export const SORT_LABELS: { [key in SortOrder]: string } = {
 } as const
 
 export const SORT_ORDER_TYPES = {
+  SCORE: 'score',
   GAMENAME: 'gamename',
   SELLYEAR: 'sellyear',
   BRANDNAME: 'brandname',
@@ -105,7 +109,7 @@ function replaceItems(groups: SidebarWorkItemsWithLabel[], previous: SidebarWork
     const b = items[i]
     if (a === b)
       continue
-    if (a.id !== b.id || a.title !== b.title || a.gamenameRuby !== b.gamenameRuby
+    if (a.myScore !== b.myScore || a.id !== b.id || a.title !== b.title || a.gamenameRuby !== b.gamenameRuby
       || a.brandname !== b.brandname || a.brandnameRuby !== b.brandnameRuby
       || a.sellday !== b.sellday || a.installAt !== b.installAt
       || a.lastPlayAt !== b.lastPlayAt || a.registeredAt !== b.registeredAt) {
@@ -141,6 +145,20 @@ export function createWorkSorter() {
 export function sort(items: SidebarWorkItem[], order: SortOrder): SidebarWorkItemsWithLabel[] {
   const direction = order.endsWith('-asc') ? 1 : -1
   switch (order) {
+    case 'score-asc':
+    case 'score-desc': {
+      const groups = new Map<string, SidebarWorkItem[]>()
+      const sorted = [...items].sort((a, b) => a.myScore == null || b.myScore == null
+        ? Number(a.myScore == null) - Number(b.myScore == null)
+        : (a.myScore - b.myScore) * direction)
+      for (const work of sorted) {
+        const label = work.myScore == null ? '未評価' : scoreBand(work.myScore)
+        const group = groups.get(label) ?? []
+        group.push(work)
+        groups.set(label, group)
+      }
+      return [...groups].map(([label, elements]) => ({ label, elements }))
+    }
     case 'gamename-asc':
     case 'gamename-desc': {
       const elements = [...items].sort((a, b) =>

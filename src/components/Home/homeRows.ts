@@ -1,3 +1,4 @@
+import type { Recommendation } from '@/lib/ratings'
 import type { SidebarWorkItem } from '@/store/sidebarWorks'
 
 // 一覧の日時は Rust の display_time でローカル時刻の YYYY-MM-DD HH:mm:ss に統一される。
@@ -27,6 +28,20 @@ export function homeCandidates(works: SidebarWorkItem[], initialImportThrough: s
       insertRecent(added, work, 'registeredAt', 8)
   }
   return { played, added: added.filter(work => Date.parse(work.registeredAt!) >= cutoff) }
+}
+
+export function homeRecommendations(ranked: Recommendation[], added: SidebarWorkItem[], limit: number) {
+  const picks: Recommendation[] = []
+  const reasons = new Set<string>()
+  for (const pick of ranked) {
+    if (picks.length >= limit)
+      break
+    if (reasons.has(pick.reason.key) || added.some(work => work.id === pick.work.id))
+      continue
+    reasons.add(pick.reason.key)
+    picks.push(pick)
+  }
+  return picks
 }
 
 export function rowCounts(width: number) {

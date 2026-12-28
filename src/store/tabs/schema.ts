@@ -68,7 +68,7 @@ export function keyedTab(
 // タブ動作用: ロケーションからアクションを推定
 export type TabAction
   = | { mode: 'none' }
-    | { mode: 'singleton', type: string, title: string }
+    | { mode: 'singleton', type: string, title: string, href?: string }
     | { mode: 'keyed', type: string, key: string, title?: string, href: string }
 
 export function getTabActionFromLocation(
@@ -91,7 +91,7 @@ export function getTabActionFromLocation(
       return { mode: 'none' }
     }
     case 'singleton': {
-      return { mode: 'singleton', type: descriptor.kind, title: tab.title }
+      return { mode: 'singleton', type: descriptor.kind, title: tab.title, href: input.href }
     }
     case 'keyed': {
       const key = tab.key({

@@ -2,7 +2,6 @@
   import type { InstallationJob } from '@/lib/command'
   import type { InstallationState } from '@/lib/installation'
   import type { SidebarWorkItem } from '@/store/sidebarWorks'
-  import { goto } from '@mateothegreat/svelte5-router'
   import { get } from 'svelte/store'
   import InstallationStatus from '@/components/InstallationStatus.svelte'
   import Button from '@/components/UI/Button.svelte'
@@ -13,6 +12,7 @@
   import { groupInstallations, installationState } from '@/lib/installation'
   import { updateInstallationToast } from '@/lib/toast'
   import { ROUTE_REGISTRY } from '@/router/const'
+  import { navigateToTab } from '@/router/navigation'
   import { deferredInstallations, gameAdd, showInstallations, waitingInstallations } from '@/store/gameAdd'
   import { sidebarWorks } from '@/store/sidebarWorks'
   import { buildPath } from '@/store/tabs/schema'
@@ -82,7 +82,7 @@
     if (!work)
       return
     showInstallations.set(false)
-    void goto(`${buildPath(ROUTE_REGISTRY.find(r => r.kind === 'works')!, work.id)}?${new URLSearchParams({ gamename: work.title })}`)
+    navigateToTab(`${buildPath(ROUTE_REGISTRY.find(r => r.kind === 'works')!, work.id)}?${new URLSearchParams({ gamename: work.title })}`)
   }
   $effect(() => {
     // 更新されたジョブやブラウザで解消した失敗のIDを、端末に残し続けない。

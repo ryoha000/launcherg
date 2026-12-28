@@ -19,8 +19,8 @@ export default defineConfig({
     presetWind(),
     presetIcons(),
     presetWebFonts({
-      // UI テストは Google Fonts の通信に依存させない。
-      provider: process.env.LAUNCHERG_UI_TEST ? 'none' : 'google',
+      // テストではフォント取得を省き、取得後も残るタイマーで Vitest の終了を遅らせない。
+      provider: process.env.LAUNCHERG_UI_TEST || process.env.VITEST === 'true' ? 'none' : 'google',
       timeouts: { failure: 30_000 },
       fonts: {
         sans: [

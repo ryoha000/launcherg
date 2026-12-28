@@ -1,12 +1,12 @@
 <script lang='ts'>
-  import { route } from '@mateothegreat/svelte5-router'
   import ButtonBase from '@/components/UI/ButtonBase.svelte'
+  import { onTabLinkClick } from '@/router/navigation'
   import { showSidebar } from '@/store/showSidebar'
   import Icon from '/icon.png'
 </script>
 
 <div class='w-full flex items-center px-2 pt-4'>
-  <a href='/' use:route>
+  <a href='/' onclick={onTabLinkClick}>
     <div class='w-full flex items-center gap-2'>
       <img src={Icon} alt='launcherg icon' class='h-8' />
       <div class='text-(h3 text-primary) font-logo'>Launcherg</div>

@@ -14,7 +14,7 @@
   const workInformationQuery = useWorkInformationQuery(workDetailQuery)
 </script>
 
-<div class='h-full w-full overflow-x-hidden overflow-y-auto'>
+<div class='[scrollbar-gutter:stable] h-full w-full overflow-x-hidden overflow-y-auto'>
   <div class='min-h-0 w-full flex justify-center'>
     {#if $workDetailQuery.data}
       <WorkLayout

@@ -56,6 +56,7 @@ const bootstrap = String.raw`
         icons: [],
         thumbnails: [{ directory: 'C:\\covers\\', extension: 'png' }],
       };
+      case 'get_work_original_image': return f.originalImage?.() ?? null;
       case 'get_work_details_by_work_id': return structuredClone(f.works.find(w => w.id === args.workId));
       case 'launch_work': return f.launchFailed ? null : 123;
       case 'list_work_lnks': return f.ready ? [[1, 'C:\\Games\\game.lnk']] : [];
@@ -703,6 +704,164 @@ try {
   await history.click()
   await toggle.waitFor()
   await area.getByText('プレイ履歴', { exact: true }).waitFor()
+  // 表紙の取得を段階ごとに止め、初回表示から元画像への切り替えまで配置が動かないことを検証する。
+  for (const [id, width, height] of [['wide', 400, 300], ['tall', 400, 560], ['unknown', null, null]]) {
+    const thumbnail = Promise.withResolvers()
+    const original = Promise.withResolvers()
+    const respond = (route, w, h) => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"></svg>`,
+    })
+    await page.route(`http://asset.localhost/${id}-thumb`, async route => {
+      await thumbnail.promise
+      await respond(route, 400, height ?? 300)
+    })
+    await page.route(`http://asset.localhost/${id}-original`, async route => {
+      await original.promise
+      await respond(route, 800, height ? height * 2 : 600)
+    })
+    await page.evaluate(async ({ id, width, height }) => {
+      window.fixture.works.push({ id, title: id, thumbnail: { path: id + '-thumb', width, height } })
+      window.fixture.originalImage = () => new Promise(resolve => {
+        window.fixture.releaseOriginal = () => resolve(id + '-original')
+      })
+      const { goto } = await import('/node_modules/.vite/deps/@mateothegreat_svelte5-router.js')
+      await goto('/works/' + id + '?gamename=' + id)
+    }, { id, width, height })
+    const cover = page.locator(`img[alt="${id}"]`)
+    await cover.waitFor({ state: 'attached' })
+    const positions = () => Promise.all([cover.boundingBox(), page.getByRole('button', { name: 'メモ', exact: true }).boundingBox()])
+    const before = await positions()
+    thumbnail.resolve()
+    await page.waitForFunction(id => document.querySelector('img[alt="' + id + '"]').naturalWidth === 400, id)
+    const preview = await positions()
+    await page.evaluate(() => window.fixture.releaseOriginal())
+    await page.waitForFunction(id => document.querySelector('img[alt="' + id + '"]').src.endsWith('-original'), id)
+    const pending = await positions()
+    original.resolve()
+    await page.waitForFunction(id => document.querySelector('img[alt="' + id + '"]').naturalWidth === 800, id)
+    const after = await positions()
+    assert.ok(before[0]?.height > 0 && before[1])
+    assert.deepEqual(preview, before, id + ' サムネイル表示で配置を変えない')
+    assert.deepEqual(pending, before, id + ' 元画像の読み込み中も配置を変えない')
+    assert.deepEqual(after, before, id + ' 元画像表示で配置を変えない')
+  }
+  console.log('PASS: 作品詳細の初回表示から元画像への切り替えまで表紙と操作ボタンの位置を維持')
+  const workTab = id => page.locator('.group:has([data-tab-icon])').getByText(id, { exact: true })
+  const checkWork = async id => {
+    await page.locator('[aria-current="page"]').getByText(id, { exact: true }).waitFor({ timeout: 5000 })
+    await page.locator(`img[alt="${id}"]`).waitFor({ timeout: 5000 })
+    assert.equal(new URL(page.url()).pathname, '/works/' + id)
+  }
+  const cdp = await context.newCDPSession(page)
+  const sideButton = async button => {
+    const event = { x: 600, y: 300, button, clickCount: 1 }
+    await cdp.send('Input.dispatchMouseEvent', { ...event, type: 'mousePressed', buttons: button === 'back' ? 8 : 16 })
+    await cdp.send('Input.dispatchMouseEvent', { ...event, type: 'mouseReleased', buttons: 0 })
+  }
+  await workTab('wide').click()
+  await workTab('tall').click()
+  await workTab('tall').click()
+  await sideButton('back')
+  await checkWork('wide')
+  await workTab('wide').click()
+  await sideButton('forward')
+  await checkWork('tall')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await checkWork('wide')
+  await page.keyboard.press('Alt+ArrowRight')
+  await checkWork('tall')
+  await page.locator('body').dispatchEvent('keydown', { key: 'BrowserBack' })
+  await checkWork('wide')
+  await page.locator('body').dispatchEvent('keydown', { key: 'BrowserForward' })
+  await checkWork('tall')
+  // 旧版で同じタブが連続して記録された状態を再現する。
+  await page.evaluate(() => {
+    for (let i = 0; i < 12; i++)
+      window.history.pushState({}, '', window.location.href)
+  })
+  await workTab('unknown').click()
+  await sideButton('back')
+  await checkWork('tall')
+  await sideButton('back')
+  await checkWork('wide')
+  await sideButton('forward')
+  await checkWork('tall')
+  await sideButton('forward')
+  await checkWork('unknown')
+  await sideButton('forward')
+  await checkWork('unknown')
+  console.log('PASS: タブの再選択で履歴を重複させず、マウスの戻る・進むとAlt＋左右で作品とタブが一緒に切り替わる')
+  await page.evaluate(async () => {
+    const moduleUrl = path => performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === path)?.name ?? path
+    const { ratingProfile } = await import(moduleUrl('/src/lib/data/queries/ratings.ts'))
+    const { workList } = await import(moduleUrl('/src/lib/data/queries/workList.ts'))
+    const brand = '春 & 夏'
+    const works = Array.from({ length: 45 }, (_, index) => ({
+      id: 'rec-' + index, title: '候補' + index, brandname: brand, erogamescapeId: index + 100,
+    }))
+    window.fixture.works = works
+    workList.update(() => works)
+    ratingProfile.set({
+      username: 'test', updated: Date.now(), writersIncomplete: false,
+      ratings: [95, 90, 40].map((score, i) => ({
+        id: i + 1, title: '評価済み' + i, score, median: 70, brand: i === 2 ? '秋' : brand,
+        writers: i === 2 ? [] : [10], date: '', comment: '',
+      })),
+      writers: [{ id: 10, name: '脚本家', games: works.map(w => w.erogamescapeId) }],
+    })
+  })
+  await page.getByRole('link', { name: /launcherg icon/i }).click()
+  await page.getByRole('button', { name: 'すべて見る', exact: true }).click()
+  const reasonDialog = page.getByRole('dialog')
+  const gallery = page.locator('.scroller:has(nav[aria-label="おすすめの表示方法"])')
+  const reasonButton = gallery.locator('article button.reason').last()
+  await reasonButton.scrollIntoViewIfNeeded()
+  await reasonButton.click()
+  const brandReason = reasonDialog.getByTitle('春 & 夏のおすすめを見る')
+  await brandReason.waitFor()
+  const scrollTop = () => gallery.evaluate(el => el.scrollTop)
+  const originalTop = await scrollTop()
+  assert.ok(originalTop > 0)
+  await brandReason.click()
+  const filter = page.getByLabel('おすすめ理由で絞り込む')
+  await filter.waitFor()
+  assert.equal(await filter.inputValue(), 'brand:春 & 夏')
+  await sideButton('back')
+  await brandReason.waitFor()
+  assert.equal(await scrollTop(), originalTop)
+  await sideButton('back')
+  await reasonDialog.waitFor({ state: 'hidden' })
+  assert.equal(await scrollTop(), originalTop)
+  await sideButton('forward')
+  await brandReason.waitFor()
+  await sideButton('forward')
+  await filter.waitFor()
+  assert.equal(await filter.inputValue(), 'brand:春 & 夏')
+  await sideButton('back')
+  await brandReason.waitFor()
+  await page.keyboard.press('Escape')
+  await page.waitForURL('**/recommendations')
+  assert.equal(await scrollTop(), originalTop)
+  await sideButton('back')
+  await page.waitForURL(origin + '/')
+  await page.getByRole('button', { name: 'すべて見る', exact: true }).click()
+  await page.getByRole('button', { name: 'ブランド別', exact: true }).click()
+  await filter.waitFor()
+  await reasonButton.scrollIntoViewIfNeeded()
+  const topBeforeSwitch = await scrollTop()
+  await gallery.locator('article a').last().click()
+  await page.waitForURL('**/works/**')
+  await sideButton('back')
+  await filter.waitFor()
+  assert.equal(await scrollTop(), topBeforeSwitch, '作品詳細から戻ったときに絞り込みと位置を復元する')
+  await settings.click()
+  await page.locator('.group:has([data-tab-icon])').getByText('おすすめ', { exact: true }).click()
+  await filter.waitFor()
+  assert.equal(await scrollTop(), topBeforeSwitch)
+  assert.equal(await page.locator('.group:has([data-tab-icon])').getByText('おすすめ', { exact: true }).count(), 1)
+  console.log('PASS: 理由別の一覧から戻ると、元のダイアログと一覧のスクロール位置を復元')
+  await cdp.detach()
   assert.deepEqual(errors, [])
   console.log('PASS: プレイ記録の初期オフ、設定連動、期間と日付、作品別集計と詳細、タブ復元')
   console.log('PASS: ホームの表示件数、表紙の縦横比、直接起動、絞り込み、並び替えとスクロール復元')

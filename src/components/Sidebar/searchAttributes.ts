@@ -8,6 +8,8 @@ export const ATTRIBUTES = {
   NUKIGE: 'nukige',
   NOT_NUKIGE: 'not_nukige',
   LIKE: 'like',
+  RATED: 'rated',
+  UNRATED: 'unrated',
   EXIST_PATH: 'exist_path',
 } as const
 
@@ -18,6 +20,8 @@ export const ATTRIBUTE_LABELS: { [key in AttributeKey]: string } = {
   nukige: '抜きゲー',
   not_nukige: '非抜きゲー',
   like: 'お気に入り',
+  rated: '評価済み',
+  unrated: '未評価',
   exist_path: 'パスが存在',
 } as const
 
@@ -59,6 +63,9 @@ export function searchAttributes() {
 
   const toggleEnable = (key: AttributeKey) => {
     attributes.update((attrs) => {
+      if (key === 'rated' || key === 'unrated') {
+        attrs = attrs.map(attr => (attr.key === 'rated' || attr.key === 'unrated') && attr.key !== key ? { ...attr, enabled: false } : attr)
+      }
       const prevIndex = attrs.findIndex(v => v.key === key)
       if (prevIndex < 0) {
         const val = { key, enabled: true }
@@ -92,6 +99,8 @@ export function searchAttributes() {
     attributes: {
       subscribe: attributes.subscribe,
     },
+    clearRatingFilters: () => attributes.update(attrs => attrs.map(attr =>
+      attr.key === 'rated' || attr.key === 'unrated' ? { ...attr, enabled: false } : attr)),
     toggleEnable,
   }
 }
@@ -103,5 +112,7 @@ export const FILTER_BY_ATTRIBUTE: { [key in AttributeKey]: (src: SidebarWorkItem
   nukige: src => src.filter(v => v.isNukige === true),
   not_nukige: src => src.filter(v => v.isNukige === false),
   exist_path: src => src.filter(v => v.hasPath),
+  rated: src => src.filter(v => v.myScore != null),
+  unrated: src => src.filter(v => v.myScore == null),
   like: src => src.filter(v => v.likeAt),
 }

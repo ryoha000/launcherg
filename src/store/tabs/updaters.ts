@@ -5,14 +5,19 @@ import { buildPath } from '@/store/tabs/schema'
 
 export function upsertSingletonTab(tabs: Tab[], action: Extract<TabAction, { mode: 'singleton' }>): { nextTabs: Tab[], selectedIndex: number } {
   const idx = tabs.findIndex(v => v.type === action.type)
-  if (idx !== -1)
-    return { nextTabs: tabs, selectedIndex: idx }
+  if (idx !== -1) {
+    const nextTabs = tabs[idx].href === action.href
+      ? tabs
+      : tabs.map((tab, i) => i === idx ? { ...tab, href: action.href } : tab)
+    return { nextTabs, selectedIndex: idx }
+  }
   const newTab: Tab = {
     id: Date.now(),
     type: action.type,
     workId: '',
     scrollTo: 0,
     title: action.title,
+    href: action.href,
   }
   const nextTabs = [...tabs, newTab]
   return { nextTabs, selectedIndex: nextTabs.length - 1 }

@@ -2,6 +2,7 @@ import type { Hook } from '@mateothegreat/svelte5-router'
 import { goto } from '@mateothegreat/svelte5-router'
 import { createLocalStorageWritable } from '@/lib/utils'
 import { ROUTE_REGISTRY } from '@/router/const'
+import { isCurrentTab } from '@/router/navigation'
 import { buildPath, getTabActionFromLocation, stripQueryParams } from '@/store/tabs/schema'
 import { computeTabDeletionPlan, upsertKeyedTab, upsertSingletonTab } from '@/store/tabs/updaters'
 
@@ -84,29 +85,14 @@ function createTabs() {
     }
   }
   const initialize = () => {
-    const _tabs = getTabs()
-    const index = getSelected()
-    if (_tabs.length - 1 < index) {
-      console.error('_tabs.length - 1 < index', {
-        tabs: getTabs(),
-        selected: getSelected(),
-      })
-      selected.set(-1)
-      goto('/')
-      return
-    }
-    if (index < 0) {
-      goto('/')
-      return
-    }
-    const tab = _tabs[index]
-    const descriptor = ROUTE_REGISTRY.find(d => d.kind === tab.type)
-    if (descriptor) {
-      goto(tab.href ?? buildPath(descriptor, tab.workId))
-    }
-    else {
-      goto('/')
-    }
+    const tab = getTabs()[getSelected()]
+    const descriptor = ROUTE_REGISTRY.find(d => d.kind === tab?.type)
+    const href = descriptor ? tab.href ?? buildPath(descriptor, tab.workId) : '/'
+    // 起動時もルーターに通知するが、同じページを履歴に重ねない。
+    if (isCurrentTab(href))
+      window.history.replaceState(window.history.state, '', href)
+    else
+      goto(href)
   }
   const getSelectedTab = () => getTabs()[getSelected()]
   return {

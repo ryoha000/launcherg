@@ -20,6 +20,8 @@ describe('sidebar search attributes', () => {
       { key: ATTRIBUTES.INSTALL, enabled: false },
       { key: ATTRIBUTES.NUKIGE, enabled: false },
       { key: ATTRIBUTES.NOT_NUKIGE, enabled: false },
+      { key: ATTRIBUTES.RATED, enabled: false },
+      { key: ATTRIBUTES.UNRATED, enabled: false },
       { key: ATTRIBUTES.EXIST_PATH, enabled: false },
     ])
   })

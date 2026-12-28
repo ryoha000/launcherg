@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { fitCovers, homeCandidates, rowCounts } from '../homeRows'
+import { recommend } from '@/lib/ratings'
+import { fitCovers, homeCandidates, homeRecommendations, rowCounts } from '../homeRows'
 
 const now = new Date('2026-12-26T12:00:00').getTime()
 const game = (id: string, date: string) => ({ id, title: id, registeredAt: date, lastPlayAt: date })
@@ -37,6 +38,35 @@ it('横長・縦長・画像なしの高さを揃え、横幅を超えずに縮�
   expect(new Set(cards.map(c => c.height)).size).toBe(1)
   expect(cards[0].height).toBeLessThan(112)
   expect(cards.reduce((n, c) => n + c.width, 24)).toBeLessThanOrEqual(400)
+})
+
+it('ホームは推薦理由ごとに最上位の1本を選び、10位より下の理由も表示する', () => {
+  const works = Array.from({ length: 15 }, (_, i) => ({
+    id: String(i),
+    title: String(i),
+    erogamescapeId: i + 1,
+    brandname: i < 11 ? '春' : i < 13 ? '夏' : '秋',
+  }))
+  const { picks } = recommend({
+    username: 'テスト',
+    updated: 0,
+    ratings: ['春', '夏'].map((brand, i) => ({
+      id: i + 100,
+      title: brand,
+      brand,
+      score: 95,
+      median: null,
+      date: '',
+      comment: '',
+      writers: [1],
+    })),
+    writers: [{ id: 1, name: '作者', games: [14, 15] }],
+    writersIncomplete: false,
+  }, works)
+  // 同点では評価本数の多い作者が先頭。ブランドごとの候補は元の順位を保つ。
+  expect(homeRecommendations(picks, [], 5).map(p => p.work.id)).toEqual(['13', '0', '11'])
+  expect(homeRecommendations(picks, [works[0]], 2).map(p => p.work.id)).toEqual(['13', '1'])
+  expect(picks).toHaveLength(15)
 })
 
 it('コンテンツ幅に従って表示本数を制限する', () => {

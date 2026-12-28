@@ -2,6 +2,7 @@
   import type { SortOrder } from '@/components/Sidebar/sort'
   import { SORT_LABELS } from '@/components/Sidebar/sort'
   import OptionButton from '@/components/UI/OptionButton.svelte'
+  import { ratingProfile } from '@/lib/data/queries/ratings'
 
   interface Props {
     value: SortOrder
@@ -10,7 +11,8 @@
 
   let { value = $bindable(), onclose }: Props = $props()
 
-  const sortOrders: SortOrder[] = [
+  const sortOrders: SortOrder[] = $derived([
+    ...($ratingProfile ? ['score-desc', 'score-asc'] as const : []),
     'gamename-asc',
     'gamename-desc',
     'sellyear-desc',
@@ -19,7 +21,7 @@
     'registered-desc',
     'brandname-asc',
     'brandname-desc',
-  ]
+  ])
 </script>
 
 <div>

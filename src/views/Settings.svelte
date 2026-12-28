@@ -1,6 +1,7 @@
 <script lang='ts'>
   import { get } from 'svelte/store'
   import PlayRecording from '@/components/PlayRecording.svelte'
+  import RatingSettings from '@/components/RatingSettings.svelte'
   import Button from '@/components/UI/Button.svelte'
   import InputPath from '@/components/UI/InputPath.svelte'
   import { useIntegrationActivityQuery } from '@/lib/data/queries/integrationActivity'
@@ -37,6 +38,7 @@
 <div class='mx-auto h-full max-w-2xl overflow-y-auto p-8 text-text-primary'>
   <h1 class='text-h2 font-semibold'>設定</h1>
   <div class='mt-6'><PlayRecording /></div>
+  <div class='mt-6 border-t border-border-primary pt-5'><RatingSettings /></div>
   {#if $storage.isError}
     <p role='alert' class='mt-6 text-accent-error'>設定を読み込めませんでした。</p>
     <Button text='もう一度読み込む' onclick={() => get(storage).refetch()} />

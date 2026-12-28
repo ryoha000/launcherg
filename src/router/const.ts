@@ -5,7 +5,9 @@ import Help from '@/views/Help.svelte'
 import Home from '@/views/Home.svelte'
 import ImageQueue from '@/views/ImageQueue.svelte'
 import Memo from '@/views/Memo.svelte'
+import MyBest from '@/views/MyBest.svelte'
 import PlayHistory from '@/views/PlayHistory.svelte'
+import Recommendations from '@/views/Recommendations.svelte'
 import Settings from '@/views/Settings.svelte'
 import StoreMapped from '@/views/StoreMapped.svelte'
 import Work from '@/views/Work.svelte'
@@ -33,6 +35,20 @@ export const ROUTE_REGISTRY = [
       pathParamExtractor('id'),
       queryParamExtractor('gamename', v => `メモ - ${v}`),
     ),
+  },
+  {
+    kind: 'my-best',
+    pathTemplate: '/my-best',
+    component: MyBest,
+    icon: 'i-material-symbols-trophy-outline-rounded',
+    tab: singletonTab('マイベスト'),
+  },
+  {
+    kind: 'recommendations',
+    pathTemplate: '/recommendations',
+    component: Recommendations,
+    icon: 'i-material-symbols-auto-awesome-rounded',
+    tab: singletonTab('おすすめ'),
   },
   {
     kind: 'play-history',
