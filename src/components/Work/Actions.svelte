@@ -96,7 +96,10 @@
             {workDetail}
             onVisibilityChange={(workIds, hidden) => $visibility.mutate({ workIds, hidden })}
             onclose={() => close()}
-            onselectChange={() => (isOpenImportManually = true)}
+            onselectChange={() => {
+              catalogError = ''
+              isOpenImportManually = true
+            }}
             onselectDelete={() => (isOpenDelete = true)}
             onselectOpen={openGameFolder}
             onselectOtherInfomation={() => (isOpenOtherInformation = true)}
@@ -108,11 +111,12 @@
 </div>
 <ImportManually
   bind:isOpen={isOpenImportManually}
-  idInput={`${workDetail.erogamescapeId ?? ''}`}
+  currentId={workDetail.erogamescapeId}
+  currentTitle={workDetail.title}
   withInputPath={false}
   busy={$updateCatalog.isPending}
   errorMessage={catalogError}
-  path={lnkPath ?? ''}
+  path={lnkPath ?? workDetail.originalPath ?? ''}
   onconfirm={onChangeGame}
   oncancel={() => (isOpenImportManually = false)}
 />

@@ -137,13 +137,13 @@ export async function commandRetryMissingCatalogThumbnails() {
 }
 
 export async function commandGetGameCandidates(filepath: string) {
-  return await invoke<[number, string][]>('get_game_candidates', {
+  return await invoke<AllGameCacheOne[]>('get_game_candidates', {
     filepath,
   })
 }
 
 export async function commandGetGameCandidatesByName(gameName: string) {
-  return await invoke<[number, string][]>('get_game_candidates_by_name', { gameName })
+  return await invoke<AllGameCacheOne[]>('get_game_candidates_by_name', { gameName })
 }
 
 export async function commandGetExePathByLnk(filepath: string) {

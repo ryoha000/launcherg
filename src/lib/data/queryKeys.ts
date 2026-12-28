@@ -7,7 +7,10 @@ export const queryKeys = {
     all: () => ['playRecords'] as const,
     byId: (id: string) => ['playRecords', id] as const,
   },
-  gameCandidates: { byPath: (path: string) => ['gameCandidates', path] as const },
+  gameCandidates: {
+    byPath: (path: string) => ['gameCandidates', 'path', path] as const,
+    search: (term: string | number | null) => ['gameCandidates', 'search', term] as const,
+  },
   integrationActivity: { all: () => ['integrationActivity'] as const },
   workList: { all: () => ['workList'] as const },
   workDetails: {

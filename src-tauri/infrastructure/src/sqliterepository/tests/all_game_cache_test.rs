@@ -3,6 +3,36 @@ use domain::all_game_cache::NewAllGameCacheOne;
 use domain::repository::{all_game_cache::AllGameCacheRepository, RepositoriesExt};
 
 #[tokio::test]
+async fn search_by_name_完全一致と前方一致を優先し記号を文字として扱う() {
+    let db = TestDatabase::new().await.unwrap();
+    let mut cache = db.sqlite_repository().all_game_cache();
+    let titles = ["新サクラノ", "サクラノ詩 完全版", "サクラノ", "100%!!", "A_B"];
+    cache
+        .update(
+            titles
+                .iter()
+                .enumerate()
+                .map(|(i, title)| {
+                    NewAllGameCacheOne::new(i as i32 + 1, title.to_string(), format!("{i}.jpg"))
+                })
+                .collect(),
+        )
+        .await
+        .unwrap();
+
+    for (query, expected) in [
+        ("サクラノ", vec![3, 2, 1]),
+        ("%!", vec![4]),
+        ("_", vec![5]),
+        ("a_b", vec![5]),
+        ("該当なし", vec![]),
+    ] {
+        let rows = cache.search_by_name(query).await.unwrap();
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), expected);
+    }
+}
+
+#[tokio::test]
 async fn get_all_空の辞書と特殊文字を含む作品名をそのまま読み取る() {
     let db = TestDatabase::new().await.unwrap();
     let mut cache = db.sqlite_repository().all_game_cache();

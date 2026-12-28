@@ -140,22 +140,22 @@ impl AllGameCacheRepository for RepositoryImpl<domain::all_game_cache::AllGameCa
             .executor
             .with_conn(|conn| {
                 Box::pin(async move {
-                    let search_pattern = format!("%{}%", name);
+                    let literal = name.replace('!', "!!").replace('%', "!%").replace('_', "!_");
                     let rows = sqlx::query(
                         r#"SELECT id, gamename, thumbnail_url FROM all_game_caches
-             WHERE gamename LIKE ?
+             WHERE gamename LIKE ? ESCAPE '!'
              ORDER BY
                 CASE
-                    WHEN gamename = ? THEN 1
-                    WHEN gamename LIKE ? THEN 2
+                    WHEN gamename = ? COLLATE NOCASE THEN 1
+                    WHEN gamename LIKE ? ESCAPE '!' THEN 2
                     ELSE 3
                 END,
-                LENGTH(gamename)
+                LENGTH(gamename), id
              LIMIT 50"#,
                     )
-                    .bind(&search_pattern)
+                    .bind(format!("%{literal}%"))
                     .bind(&name)
-                    .bind(format!("{}%", name))
+                    .bind(format!("{literal}%"))
                     .fetch_all(conn)
                     .await?;
                     Ok::<Vec<sqlx::sqlite::SqliteRow>, anyhow::Error>(rows)

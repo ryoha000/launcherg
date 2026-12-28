@@ -72,6 +72,11 @@ const bootstrap = String.raw`
         f.clipboard = args.text; return;
       case 'setup_native_messaging_host': return 'OK';
       case 'get_all_game_cache_last_updated': return [100, new Date().toISOString()];
+      case 'get_game_candidates_by_name': return [
+        { id: 11, gamename: '星の旅', thumbnailUrl: '' },
+        { id: 12, gamename: '星の旅 完全版', thumbnailUrl: '' },
+      ].filter(game => game.gamename.includes(args.gameName));
+      case 'get_game_cache_by_id': return args.id === 12 ? { id: 12, gamename: '星の旅 完全版', thumbnailUrl: '' } : null;
       case 'plugin:deep-link|get_current': return null;
       case 'plugin:dialog|open': return 'D:\\Games';
       case 'plugin:window|is_maximized': case 'plugin:window|is_focused': return false;
@@ -183,10 +188,23 @@ try {
   assert.deepEqual(await confirmScan.boundingBox(), footerBox, 'スクロールしても実行ボタンは移動しない')
   await folderDialog.getByRole('button', { name: 'キャンセル' }).click()
   await folderDialog.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '最初のゲームを追加', exact: true }).click()
+  await page.getByRole('button', { name: '起動ファイルを選んで追加' }).click()
+  const manual = page.getByRole('dialog').filter({ hasText: '起動ファイルからゲームを追加' })
+  await manual.getByRole('combobox').fill('星の旅')
+  await manual.getByRole('option', { name: /完全版/ }).click()
+  const addSelected = manual.getByRole('button', { name: '追加する', exact: true })
+  assert.ok(await addSelected.isDisabled())
+  await manual.getByRole('textbox').fill('D:\\Games\\test.exe')
+  await addSelected.click()
+  await manual.waitFor({ state: 'hidden' })
+  const registration = await page.evaluate(() => window.fixture.calls.find(c => c.command === 'register_work_from_path').args)
+  assert.equal(registration.gameCache.id, 12)
+  assert.deepEqual(registration.path, { type: 'exe', exePath: 'D:\\Games\\test.exe' })
   // ゲーム一覧を狭い幅で読み込み、画面を広げるとカードの幅も再計算される。
   await page.setViewportSize({ width: 560, height: 600 })
   await page.evaluate(async () => {
-    window.fixture.works = [{ id: 'work-1', title: 'テストゲーム', dlsite: { id: 1, storeId: 'RJ1', category: 'maniax' } }]
+    window.fixture.works = [{ id: 'work-1', title: 'テストゲーム', erogamescapeId: 10, dlsite: { id: 1, storeId: 'RJ1', category: 'maniax' } }]
     const { sidebarWorks } = await import('/src/store/sidebarWorks.ts')
     await sidebarWorks.refetch()
   })
@@ -226,6 +244,31 @@ try {
   await checkOptionsPanel(1280, 900, { above: false })
   await optionsPanel.getByRole('button', { name: '閉じる' }).click()
   await optionsPanel.waitFor({ state: 'detached' })
+  // 手動で紐付けを変更する。入力し直したときは古い選択で確定させない。
+  await optionsButton.click()
+  await page.getByText('違うゲームに変更する', { exact: true }).click()
+  const catalogDialog = page.getByRole('dialog').filter({ hasText: 'カタログの紐付けを変更' })
+  const catalogSearch = catalogDialog.getByRole('combobox', { name: '作品を検索' })
+  const change = catalogDialog.getByRole('button', { name: '変更する', exact: true })
+  await catalogDialog.getByText('現在の紐付け').waitFor()
+  await catalogSearch.fill('星の')
+  await catalogDialog.getByRole('option').nth(1).waitFor()
+  assert.ok(await change.isDisabled())
+  await catalogSearch.press('ArrowDown')
+  await catalogSearch.press('ArrowDown')
+  await catalogSearch.press('Enter')
+  await catalogDialog.getByRole('option', { name: /完全版/, selected: true }).waitFor()
+  assert.ok(await change.isEnabled())
+  await catalogDialog.screenshot({ animations: 'disabled', path: output + '/catalog-search.png' })
+  await catalogSearch.fill('見つからない作品')
+  assert.ok(await change.isDisabled())
+  await catalogDialog.getByText(/該当する作品がありません/).waitFor()
+  await catalogSearch.fill('https://erogamescape.org/~ap2/ero/toukei_kaiseki/game.php?game=12')
+  await catalogDialog.getByRole('option', { name: /完全版/, selected: true }).waitFor()
+  await change.click()
+  await catalogDialog.waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => window.fixture.calls.find(c => c.command === 'update_work_catalog').args.gameCache.id), 12)
+  console.log('PASS: 作品名での手動追加、キーボードでの候補選択、再検索とURLでの紐付け変更')
   await page.getByRole('button', { name: 'インストール', exact: true }).click()
   const destination = page.getByRole('textbox', { name: 'ゲームの保存先', exact: true })
   await destination.waitFor()

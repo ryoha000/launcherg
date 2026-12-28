@@ -3,7 +3,7 @@ import type { WorkPathInput } from '@/lib/command'
 import type { AllGameCacheOne } from '@/lib/types'
 import { createMutation, createQuery } from '@tanstack/svelte-query'
 import { derived } from 'svelte/store'
-import { commandCopyExtensionForDevelopment, commandGetGameCandidates, commandGetIntegrationActivity, commandOpenUrl, commandRegisterWorkFromPath, commandRetryInstallation, commandScanStart, commandSetupNativeMessagingHost, commandUpdateWorkCatalog } from '@/lib/command'
+import { commandCopyExtensionForDevelopment, commandGetGameCacheById, commandGetGameCandidates, commandGetGameCandidatesByName, commandGetIntegrationActivity, commandOpenUrl, commandRegisterWorkFromPath, commandRetryInstallation, commandScanStart, commandSetupNativeMessagingHost, commandUpdateWorkCatalog } from '@/lib/command'
 
 import { refreshRegisteredWorks } from '@/lib/data/queries/libraryRefresh'
 import { queryClient } from '@/lib/data/queryClient'
@@ -46,6 +46,21 @@ export function useGameCandidatesQuery(path: Readable<string>) {
     networkMode: 'always' as const,
     queryFn: () => commandGetGameCandidates(value),
     enabled: !!value,
+  })))
+}
+
+export function useCatalogSearchQuery(term: Readable<string | number | null>) {
+  return createQuery(derived(term, value => ({
+    queryKey: queryKeys.gameCandidates.search(value),
+    networkMode: 'always' as const,
+    enabled: !!value,
+    queryFn: async () => {
+      if (typeof value === 'number') {
+        const game = await commandGetGameCacheById(value)
+        return game ? [game] : []
+      }
+      return value ? commandGetGameCandidatesByName(value) : []
+    },
   })))
 }
 

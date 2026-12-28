@@ -1,55 +1,24 @@
-import { commandGetGameCacheById } from '@/lib/command'
-import { showErrorToast } from '@/lib/toast'
+/** 数値はカタログID、文字列は作品名。URLらしい入力は作品名として検索しない。 */
+export function parseCatalogSearch(input: string): string | number | null {
+  const value = input.trim()
+  const digits = value.replace(/[\uFF10-\uFF19]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+  if (/^\d+$/.test(digits))
+    return catalogId(digits)
+  if (!/^https?:\/\//i.test(value))
+    return value
 
-export function useImportManually() {
-  const parseErogameScapeId = (input: string) => {
-    {
-      const idNumber = +input
-      if (!Number.isNaN(idNumber)) {
-        return idNumber
-      }
-    }
-
-    try {
-      const url = new URL(input)
-      const idString = url.searchParams.get('game')
-      if (!idString) {
-        return
-      }
-      const idNumber = +idString
-      if (Number.isNaN(idNumber)) {
-        return
-      }
-      return idNumber
-    }
-    catch (e) {
-      console.warn(e)
-    }
+  try {
+    const url = new URL(value)
+    if (!/^(?:www\.)?erogamescape\.(?:org|dyndns\.org)$/.test(url.hostname) || !url.pathname.endsWith('/game.php'))
+      return null
+    return catalogId(url.searchParams.get('game') ?? '')
   }
-
-  const getNewWorkByInputs = async (
-    idInput: string,
-    pathInput: string,
-  ) => {
-    const id = parseErogameScapeId(idInput)
-    if (!id) {
-      return showErrorToast('ErogameScapeのゲーム情報ページのURL、または数字のIDを入力してください。')
-    }
-
-    const gameCache = await commandGetGameCacheById(id)
-    if (!gameCache) {
-      return showErrorToast(
-        'ゲーム情報が見つかりませんでした。ErogameScapeのURLまたはIDを確認してください。',
-      )
-    }
-
-    if (pathInput.toLowerCase().endsWith('exe')) {
-      return { exePath: pathInput, lnkPath: null, gameCache }
-    }
-    else {
-      return { exePath: null, lnkPath: pathInput, gameCache }
-    }
+  catch {
+    return null
   }
+}
 
-  return { getNewWorkByInputs }
+function catalogId(value: string) {
+  const id = Number(value)
+  return /^\d+$/.test(value) && id > 0 && id <= 2147483647 ? id : null
 }

@@ -129,7 +129,8 @@ function setup(size, diverse) {
           return { id, title, isHidden, registeredAt, dmm, erogamescapeId: null }
         }
         case 'list_work_lnks': return [[1, 'C:\\Games\\Sample.lnk']]
-        case 'get_game_candidates': return [[987654, '手動照合の候補']]
+        case 'get_game_candidates': return [{ id: 987654, gamename: '手動照合の候補', thumbnailUrl: '' }]
+        case 'get_game_candidates_by_name': return []
         case 'get_work_original_image': return null
         case 'get_all_game_cache_last_updated': return [size, new Date().toISOString()]
         case 'plugin:deep-link|get_current': return null
