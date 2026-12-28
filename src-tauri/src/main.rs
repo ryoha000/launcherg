@@ -35,6 +35,8 @@ fn main() {
 
     #[cfg(desktop)]
     {
+        use tauri_plugin_window_state::StateFlags;
+
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             log::info!(
                 "single instance triggered by deep link or duplicate launch: args={args:?}, cwd={cwd:?}"
@@ -45,6 +47,11 @@ fn main() {
                 let _ = window.set_focus();
             }
         }));
+        builder = builder.plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::MAXIMIZED | StateFlags::VISIBLE)
+                .build(),
+        );
     }
 
     #[cfg(windows)]

@@ -173,6 +173,7 @@ tauri-winrt-notification = "0.7.2"
 tauri-plugin-deep-link = "2.4.7"
 tauri-plugin-single-instance = { version = "2.4.0", features = [ "deep-link" ] }
 tauri-plugin-updater = "~2.12"
+tauri-plugin-window-state = "2"
 
 [dev-dependencies]
 tokio-test = "0.4"

@@ -14,6 +14,7 @@ export function useWindow() {
       unlistenResize = await appWindow.onResized(async () => {
         isMaximized = await appWindow?.isMaximized() ?? false
       })
+      isMaximized = await appWindow.isMaximized()
       unlistenFocus = await appWindow.onFocusChanged(async () => {
         isFocused = await appWindow?.isFocused() ?? false
       })
