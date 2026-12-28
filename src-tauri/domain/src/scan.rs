@@ -1,4 +1,5 @@
 use derive_new::new;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 // データモデル（段階型）
@@ -92,6 +93,47 @@ pub struct ScanContext {
     pub cache: ScanCache,
 }
 
+pub type DirectoryProgress = std::sync::Arc<dyn Fn(&Path) + Send + Sync>;
+
+/// 既存登録のパス、起動先またはその親が今回の候補と一致し得る場合だけ本体を検査する。
+#[derive(Default)]
+pub struct RegistrationScope {
+    sources: HashSet<String>,
+    roots: HashSet<String>,
+    targets: HashSet<String>,
+}
+
+impl RegistrationScope {
+    pub fn from_works(works: &[ResolvedWork]) -> Self {
+        let mut scope = Self::default();
+        for work in works {
+            let source = work.observed_path.as_ref().unwrap_or(&work.candidate.path);
+            scope.sources.insert(local_path_key(source));
+            if let Some(root) = work
+                .installation_root
+                .as_deref()
+                .or_else(|| work.candidate.path.parent())
+            {
+                scope.roots.insert(local_path_key(root));
+            }
+            if let Some(target) = &work.launch_target {
+                scope.targets.insert(local_path_key(target));
+            }
+        }
+        scope
+    }
+
+    pub fn needs_validation(&self, registered: &Path, target: &Path) -> bool {
+        let key = local_path_key(registered);
+        self.sources.contains(&key)
+            || self.roots.contains(&key)
+            || self.targets.contains(&local_path_key(target))
+            || target
+                .parent()
+                .is_some_and(|p| self.roots.contains(&local_path_key(p)))
+    }
+}
+
 // ドメイン ポート（トレイト）
 #[trait_variant::make(Send)]
 #[mockall::automock]
@@ -100,6 +142,7 @@ pub trait FileSystem {
         &self,
         roots: Vec<PathBuf>,
         exclude: Option<std::sync::Arc<crate::explored_cache::ExploredCache>>,
+        progress: Option<DirectoryProgress>,
     ) -> anyhow::Result<Box<dyn Iterator<Item = WorkCandidate> + Send>>;
     fn stat(&self, path: &Path) -> anyhow::Result<std::fs::Metadata>;
 }
@@ -112,7 +155,11 @@ pub trait MetadataExtractor {
     fn enrich(&self, c: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork>;
     /// 既存登録との保存先比較に使う。タイトルの推測には使わない。
     /// 解決できない候補は None とし、入力の件数と順序を保つ。
-    fn launch_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>>;
+    fn launch_targets(
+        &self,
+        candidates: &[WorkCandidate],
+        scope: &RegistrationScope,
+    ) -> Vec<Option<PathBuf>>;
 }
 
 /// 実行せずに取得できる、起動先と実行ファイルの情報。
@@ -157,7 +204,11 @@ pub trait LaunchMetadataReader: Send + Sync {
     fn read(&self, candidate: &WorkCandidate) -> anyhow::Result<Option<LaunchMetadata>>;
 
     /// 既存作品との照合には起動先だけが必要で、製品情報やゲーム構成の検査は不要。
-    fn read_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>> {
+    fn read_targets(
+        &self,
+        candidates: &[WorkCandidate],
+        scope: &RegistrationScope,
+    ) -> Vec<Option<PathBuf>> {
         candidates
             .iter()
             .map(|candidate| {
@@ -165,6 +216,7 @@ pub trait LaunchMetadataReader: Send + Sync {
                     .ok()
                     .flatten()
                     .map(|metadata| metadata.target)
+                    .filter(|target| scope.needs_validation(&candidate.path, target))
             })
             .collect()
     }

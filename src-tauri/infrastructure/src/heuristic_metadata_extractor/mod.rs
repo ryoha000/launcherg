@@ -609,8 +609,12 @@ fn clean_shortcut(name: &str) -> String {
 }
 
 impl MetadataExtractor for HeuristicMetadataExtractor {
-    fn launch_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<std::path::PathBuf>> {
-        self.metadata.read_targets(candidates)
+    fn launch_targets(
+        &self,
+        candidates: &[WorkCandidate],
+        scope: &domain::scan::RegistrationScope,
+    ) -> Vec<Option<std::path::PathBuf>> {
+        self.metadata.read_targets(candidates, scope)
     }
     fn enrich(&self, candidate: WorkCandidate) -> anyhow::Result<WorkCandidateOrResolvedWork> {
         Ok(self.identify(

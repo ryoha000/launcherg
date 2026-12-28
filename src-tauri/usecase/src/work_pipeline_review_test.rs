@@ -27,7 +27,7 @@ fn first_match_複数の条件に一致する場合も一覧順で最初の登�
         expected: Option<i32>,
     }
     let mut extractor = MockMetadataExtractor::new();
-    extractor.expect_launch_targets().returning(|items| {
+    extractor.expect_launch_targets().returning(|items, _| {
         items
             .iter()
             .map(|candidate| {
@@ -54,7 +54,12 @@ fn first_match_複数の条件に一致する場合も一覧順で最初の登�
         path: path.into(),
     })
     .collect();
-    let index = RegistrationIndex::build(records, &extractor);
+    let index = RegistrationIndex::build(
+        records,
+        &extractor,
+        &RegistrationScope::default(),
+        |_, _| {},
+    );
 
     for case in [
         Case {
@@ -164,7 +169,7 @@ async fn protect_existing_registrations_同じ保存先の別作品と既存起�
         extractor
             .expect_launch_targets()
             .times(1)
-            .returning(|_| vec![Some(r"C:\game\A\Main.exe".into())]);
+            .returning(|_, _| vec![Some(r"C:\game\A\Main.exe".into())]);
         let events = Events::default();
         let uc = WorkPipelineUseCase::new(
             Arc::new(TestRepositoryManager::new(repos)),
@@ -187,6 +192,19 @@ async fn protect_existing_registrations_同じ保存先の別作品と既存起�
         item.installation_root = Some(root);
         let (accepted, retry) = uc.protect_existing_registrations(vec![item]).await.unwrap();
         assert_eq!(accepted.len(), case.accepted, "{}", case.root);
+        let counts: Vec<_> = events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                PubSubEvent::ScanProgress(p) if p.phase == "checking" => {
+                    Some((p.processed, p.total))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [(0, 0), (0, 1), (1, 1)]);
         let actual_reason = events.0.lock().unwrap().iter().find_map(|e| match e {
             PubSubEvent::ScanEnrichResult(payload) => payload.review_reason.clone(),
             _ => None,
@@ -247,6 +265,44 @@ async fn enrich_本体認識済みの確認待ちを通知して探索済みキ�
 }
 
 #[tokio::test]
+async fn persist_既存作品への起動先の追加を新規件数に含めない() {
+    let mut registrar = MockWorkRegistrationService::new();
+    registrar.expect_register_local().times(1).returning(|_| {
+        Box::pin(async {
+            Ok([false, true]
+                .into_iter()
+                .map(
+                    |is_new_work| domain::service::work_registration::WorkRegistrationResult {
+                        resolved_keys: vec![],
+                        work_id: StrId::new(is_new_work.to_string()),
+                        is_new_work,
+                    },
+                )
+                .collect())
+        })
+    });
+    let uc = WorkPipelineUseCase::new(
+        Arc::new(TestRepositoryManager::new(TestRepositories::default())),
+        Events::default(),
+        Arc::new(MockFileSystem::new()),
+        Arc::new(MockMetadataExtractor::new()),
+        Arc::new(MockDuplicateResolver::new()),
+        Arc::new(DirsSavePathResolver::default()),
+        Arc::new(registrar),
+    );
+    let works = ["登録済み", "新作"].map(|title| {
+        ResolvedWork::new(
+            WorkCandidate::new(format!("{title}.exe").into(), CandidateKind::Exe),
+            title.into(),
+            1,
+            1.0,
+        )
+    });
+    let added = uc.persist(&works).await.unwrap();
+    assert_eq!(added, ["新作"]);
+}
+
+#[tokio::test]
 async fn persist_作品情報がない候補は登録処理に渡さない() {
     let mut registrar = MockWorkRegistrationService::new();
     registrar.expect_register_local().times(0);
@@ -293,7 +349,7 @@ async fn bench_scan_登録千件と新規候補千件の衝突を判定する() 
     let mut extractor = MockMetadataExtractor::new();
     extractor
         .expect_launch_targets()
-        .returning(|items| items.iter().map(|c| Some(c.path.clone())).collect());
+        .returning(|items, _| items.iter().map(|c| Some(c.path.clone())).collect());
     let uc = WorkPipelineUseCase::new(
         Arc::new(TestRepositoryManager::new(repos)),
         Events::default(),

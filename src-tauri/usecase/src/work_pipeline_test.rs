@@ -44,7 +44,7 @@ mod tests {
         let pubsub = MockPubSub::default();
         let mut fs = MockFileSystem::new();
         fs.expect_walk_dir()
-            .returning(|_, _| Ok(Box::new(Vec::<WorkCandidate>::new().into_iter())));
+            .returning(|_, _, _| Ok(Box::new(Vec::<WorkCandidate>::new().into_iter())));
         let fs = Arc::new(fs);
         let mut extractor = MockMetadataExtractor::new();
         extractor
@@ -76,7 +76,15 @@ mod tests {
         );
         let roots: Vec<PathBuf> = vec![];
         let _ = uc.start(roots, false).await.unwrap();
-        // 何も検出されないのでイベントは0～数件（内部での副作用無し）
+        let events = pubsub.events.lock().unwrap();
+        let phases: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                PubSubEvent::ScanProgress(p) => Some((p.phase.as_str(), p.processed, p.total)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(phases, [("saving", 0, 0), ("registered", 0, 0)]);
     }
 
     // enrich 1件ごとに candidate/resolved を送る
@@ -135,7 +143,8 @@ mod tests {
     async fn open_candidate_stream_探索候補と完了イベントを通知する() {
         let pubsub = MockPubSub::default();
         let mut fs = MockFileSystem::new();
-        fs.expect_walk_dir().returning(|_, _| {
+        fs.expect_walk_dir().returning(|_, _, progress| {
+            progress.unwrap()(std::path::Path::new("games"));
             Ok(Box::new(
                 vec![
                     WorkCandidate::new(PathBuf::from("a.exe"), CandidateKind::Exe),
@@ -169,6 +178,8 @@ mod tests {
         assert_eq!(received.len(), 2);
 
         let events = pubsub.events.lock().unwrap();
+        assert!(matches!(events.first(), Some(PubSubEvent::ScanProgress(p))
+            if p.phase == "explore" && p.processed == 1 && p.message.as_deref() == Some("games")));
         assert!(events.iter().any(|event| matches!(
             event,
             PubSubEvent::ScanCandidateDiscovered(payload)
@@ -194,8 +205,8 @@ mod tests {
         let pubsub = MockPubSub::default();
         let mut fs = MockFileSystem::new();
         fs.expect_walk_dir()
-            .withf(|_roots, exclude| exclude.is_none())
-            .returning(|_, _| Ok(Box::new(Vec::<WorkCandidate>::new().into_iter())));
+            .withf(|_roots, exclude, _| exclude.is_none())
+            .returning(|_, _, _| Ok(Box::new(Vec::<WorkCandidate>::new().into_iter())));
         let fs = Arc::new(fs);
         let extractor = Arc::new(MockMetadataExtractor::new());
         let dedup = Arc::new(MockDuplicateResolver::new());
@@ -218,8 +229,8 @@ mod tests {
         let pubsub = MockPubSub::default();
         let mut fs = MockFileSystem::new();
         fs.expect_walk_dir()
-            .withf(|_roots, exclude| exclude.is_some())
-            .returning(|_, _| Ok(Box::new(Vec::<WorkCandidate>::new().into_iter())));
+            .withf(|_roots, exclude, _| exclude.is_some())
+            .returning(|_, _, _| Ok(Box::new(Vec::<WorkCandidate>::new().into_iter())));
         let fs = Arc::new(fs);
         let extractor = Arc::new(MockMetadataExtractor::new());
         let dedup = Arc::new(MockDuplicateResolver::new());
@@ -337,8 +348,8 @@ mod tests {
             10,
             0.1,
         )];
-        let count = uc.persist(&items).await.unwrap();
-        assert_eq!(count, 1);
+        let added = uc.persist(&items).await.unwrap();
+        assert_eq!(added, ["A"]);
     }
 
     #[tokio::test]
@@ -392,8 +403,8 @@ mod tests {
             10,
             0.1,
         )];
-        let count = uc.persist(&items).await.unwrap();
-        assert_eq!(count, 1);
+        let added = uc.persist(&items).await.unwrap();
+        assert_eq!(added, ["A"]);
     }
 
     #[tokio::test]

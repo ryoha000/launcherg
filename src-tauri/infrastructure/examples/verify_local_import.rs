@@ -120,7 +120,7 @@ async fn main() -> anyhow::Result<()> {
             .collect();
         let mut fs = MockFileSystem::new();
         fs.expect_walk_dir()
-            .returning(move |_, _| Ok(Box::new(candidates.clone().into_iter())));
+            .returning(move |_, _, _| Ok(Box::new(candidates.clone().into_iter())));
         let manager = Arc::new(SqliteRepositoryManager::new(Arc::new(pool.clone())));
         let resolver: Arc<dyn SavePathResolver> =
             Arc::new(Paths(temp.path().join("output").display().to_string()));

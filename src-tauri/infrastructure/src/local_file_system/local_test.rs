@@ -23,7 +23,7 @@ fn collect_set(
     exclude: Option<ExploredCache>,
 ) -> HashSet<(String, CandidateKind)> {
     let iter = fs_impl
-        .walk_dir(roots, exclude.map(Arc::new))
+        .walk_dir(roots, exclude.map(Arc::new), None)
         .expect("walk_dir should succeed");
     iter.map(|c| (c.path.to_string_lossy().to_string(), c.kind))
         .collect()
@@ -212,6 +212,46 @@ fn walk_dir_テーブルテスト() {
 }
 
 #[test]
+fn walk_dir_重なる検索先を一度だけ調べて探索済みフォルダの新作も拾う() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_owned();
+    let child = root.join("子");
+    let known = child.join("既存.exe");
+    let new = child.join("孫").join("新作.EXE");
+    let link = root.join("作品.lnk");
+    for path in [&known, &new, &link] {
+        create_file(path);
+    }
+    let cache = [known, child.clone()]
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let visited = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let progress = visited.clone();
+    let roots = vec![child.clone(), root.clone(), root.clone(), link.clone()];
+    let mut found: Vec<_> = LocalFileSystem
+        .walk_dir(
+            roots,
+            Some(Arc::new(cache)),
+            Some(Arc::new(move |p| {
+                progress.lock().unwrap().push(p.to_owned());
+            })),
+        )
+        .unwrap()
+        .map(|c| c.path)
+        .collect();
+    found.sort();
+    let mut expected = vec![new, link];
+    expected.sort();
+    assert_eq!(found, expected);
+    let visited = visited.lock().unwrap();
+    assert_eq!(visited.len(), 3);
+    for path in [&root, &child, &child.join("孫")] {
+        assert!(visited.contains(path));
+    }
+}
+
+#[test]
 #[ignore = "task bench:tauri:scan で明示的に実行する"]
 fn bench_scan_一万ファイルから起動候補を列挙する() {
     let dir = tempfile::tempdir().unwrap();
@@ -231,7 +271,7 @@ fn bench_scan_一万ファイルから起動候補を列挙する() {
     for _ in 0..5 {
         let start = std::time::Instant::now();
         let count = LocalFileSystem
-            .walk_dir(roots.clone(), Some(exclude.clone()))
+            .walk_dir(roots.clone(), Some(exclude.clone()), None)
             .unwrap()
             .count();
         assert_eq!(count, 200);

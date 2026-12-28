@@ -4,7 +4,7 @@ use std::{marker::PhantomData, sync::Arc};
 use crate::work_thumbnail::WorkThumbnailUseCase;
 use domain::pubsub::{
     DedupResultPayload, EnrichResultPayload, PubSubEvent, PubSubService,
-    ScanCandidateDiscoveredPayload, ScanExploreFinishedPayload,
+    ScanCandidateDiscoveredPayload, ScanExploreFinishedPayload, ScanProgressPayload,
 };
 use domain::repository::{
     explored_cache::ExploredCacheRepository as _,
@@ -13,8 +13,8 @@ use domain::repository::{
     RepositoriesExt,
 };
 use domain::scan::{
-    local_path_key, CandidateKind, DuplicateResolver, FileSystem, MetadataExtractor, ResolvedWork,
-    WorkCandidate, WorkCandidateOrResolvedWork,
+    local_path_key, CandidateKind, DuplicateResolver, FileSystem, MetadataExtractor,
+    RegistrationScope, ResolvedWork, WorkCandidate, WorkCandidateOrResolvedWork,
 };
 use domain::service::save_path_resolver::SavePathResolver;
 use domain::service::work_registration::{
@@ -93,7 +93,8 @@ where
         let (deduped, review_paths) = self.protect_existing_registrations(deduped).await?;
 
         // フェーズ: 永続化
-        let _ = self.persist(&deduped).await?;
+        self.report_registration("saving", 0, deduped.len());
+        let added = self.persist(&deduped).await?;
         // .lnk は register_local が作品登録と同時に保存する。
         self.update_explored_cache(
             explored
@@ -102,7 +103,20 @@ where
                 .collect(),
         )
         .await?;
-        Ok(deduped.into_iter().map(|r| r.title).collect())
+        self.report_registration("registered", added.len(), deduped.len());
+        Ok(added)
+    }
+
+    fn report_registration(&self, phase: &str, processed: usize, total: usize) {
+        let _ = self
+            .pubsub
+            .notify(PubSubEvent::ScanProgress(ScanProgressPayload::new(
+                phase.into(),
+                processed as i32,
+                total as i32,
+                0,
+                None,
+            )));
     }
 
     pub(crate) async fn open_candidate_stream(
@@ -125,10 +139,28 @@ where
             None
         };
 
-        let iter = self.fs.walk_dir(roots, exclude)?;
+        // 新しい候補がしばらく見つからなくても、フォルダーの探索状況を表示する。
+        let reporter = pubsub.clone();
+        let visited = std::sync::Mutex::new((0, None::<std::time::Instant>));
+        let progress = Arc::new(move |path: &std::path::Path| {
+            let mut state = visited.lock().unwrap();
+            state.0 += 1;
+            if state.1.is_some_and(|last| last.elapsed().as_millis() < 100) {
+                return;
+            }
+            state.1 = Some(std::time::Instant::now());
+            let _ = reporter.notify(PubSubEvent::ScanProgress(ScanProgressPayload::new(
+                "explore".into(),
+                state.0,
+                0,
+                0,
+                Some(path.to_string_lossy().into_owned()),
+            )));
+        });
+        let iter = self.fs.walk_dir(roots, exclude, Some(progress))?;
 
         let (tx, rx) = mpsc::channel::<WorkCandidate>(2048);
-        // WalkDir の同期 I/O と送信待ちをランタイムのワーカーから切り離す。
+        // 探索結果の受信と送信の待機をランタイムのワーカーから切り離す。
         tokio::task::spawn_blocking(move || {
             let mut discovered_count: i32 = 0;
             for candidate in iter {
@@ -243,13 +275,13 @@ where
         (deduped, duplicates)
     }
 
-    pub(crate) async fn persist(&self, deduped: &[ResolvedWork]) -> anyhow::Result<usize> {
+    pub(crate) async fn persist(&self, deduped: &[ResolvedWork]) -> anyhow::Result<Vec<String>> {
         anyhow::ensure!(
             deduped.iter().all(|item| item.egs_id.is_some()),
             "作品情報を特定できないゲームは追加できません"
         );
         if deduped.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         // ResolvedWork を WorkRegistrationRequest に変換
         let requests: Vec<domain::service::work_registration::LocalWorkRegistrationRequest> =
@@ -299,6 +331,7 @@ where
             results.len() == deduped.len(),
             "登録処理から結果が返りませんでした"
         );
+        let mut added = Vec::new();
         for (item, result) in deduped.iter().zip(&results) {
             let assigned = result.resolved_keys.iter().find_map(|key| match key {
                 UniqueWorkKey::ErogamescapeId(id) => Some(*id),
@@ -306,6 +339,7 @@ where
             });
             let mut payload = EnrichResultPayload::new(
                 if result.is_new_work {
+                    added.push(item.title.clone());
                     "imported"
                 } else {
                     "existing"
@@ -338,7 +372,7 @@ where
                 .collect();
             let _ = self.pubsub.notify(PubSubEvent::ScanEnrichResult(payload));
         }
-        Ok(results.iter().filter(|r| r.is_new_work).count())
+        Ok(added)
     }
 
     /// 自動スキャンは既存の起動先・ユーザーの紐付けを置換しない。
@@ -350,13 +384,29 @@ where
         if items.is_empty() {
             return Ok((items, HashSet::new()));
         }
+        self.report_registration("checking", 0, 0);
         let registrations = self
             .manager
             .run(|repos| Box::pin(async move { repos.work().list_local_registrations().await }))
             .await?;
         let extractor = self.extractor.clone();
+        let filter = RegistrationScope::from_works(&items);
+        let reporter = self.pubsub.clone();
         let existing = tokio::task::spawn_blocking(move || {
-            RegistrationIndex::build(registrations, extractor.as_ref())
+            RegistrationIndex::build(
+                registrations,
+                extractor.as_ref(),
+                &filter,
+                |processed, total| {
+                    let _ = reporter.notify(PubSubEvent::ScanProgress(ScanProgressPayload::new(
+                        "checking".into(),
+                        processed as i32,
+                        total as i32,
+                        0,
+                        None,
+                    )));
+                },
+            )
         })
         .await?;
         let mut accepted = Vec::with_capacity(items.len());
@@ -450,6 +500,8 @@ impl RegistrationIndex {
     fn build(
         registrations: Vec<LocalWorkRegistration>,
         extractor: &impl MetadataExtractor,
+        filter: &RegistrationScope,
+        mut report: impl FnMut(usize, usize),
     ) -> Self {
         let mut index = Self {
             entries: Vec::with_capacity(registrations.len()),
@@ -471,7 +523,13 @@ impl RegistrationIndex {
             };
             candidates.push(WorkCandidate::new(path, kind));
         }
-        let mut targets = extractor.launch_targets(&candidates).into_iter();
+        let mut targets = Vec::with_capacity(candidates.len());
+        report(0, candidates.len());
+        for chunk in candidates.chunks(128) {
+            targets.extend(extractor.launch_targets(chunk, filter));
+            report(targets.len(), candidates.len());
+        }
+        let mut targets = targets.into_iter();
         for (position, registration) in registrations.into_iter().enumerate() {
             let target = targets.next().flatten().map(|target| {
                 if let Some(root) = target.parent() {

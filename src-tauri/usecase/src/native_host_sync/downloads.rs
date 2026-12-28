@@ -287,13 +287,15 @@ where
         let fs = self.fs.clone();
         let root = install_dir.to_owned();
         let selected = tokio::task::spawn_blocking(move || {
-            let iter = fs.walk_dir(vec![root.clone()], None).inspect_err(|err| {
-                log::warn!(
-                    "failed to enumerate candidates: {} ({})",
-                    root.display(),
-                    err
-                );
-            })?;
+            let iter = fs
+                .walk_dir(vec![root.clone()], None, None)
+                .inspect_err(|err| {
+                    log::warn!(
+                        "failed to enumerate candidates: {} ({})",
+                        root.display(),
+                        err
+                    );
+                })?;
             let folder = root
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -550,7 +552,7 @@ mod tests {
         let manager = Arc::new(TestRepositoryManager::new(repos));
 
         let mut fs = MockFileSystem::new();
-        fs.expect_walk_dir().returning(|roots, _| {
+        fs.expect_walk_dir().returning(|roots, _, _| {
             assert_eq!(roots.len(), 1);
             let candidate = WorkCandidate::new(roots[0].join("game.exe"), CandidateKind::Exe);
             Ok(Box::new(vec![candidate].into_iter()))
@@ -752,7 +754,7 @@ mod tests {
             let manager = Arc::new(TestRepositoryManager::new(repos));
 
             let mut fs = MockFileSystem::new();
-            fs.expect_walk_dir().returning(move |roots, _| {
+            fs.expect_walk_dir().returning(move |roots, _, _| {
                 assert_eq!(roots.len(), 1, "case: {}", case_name);
                 let items = candidates
                     .iter()

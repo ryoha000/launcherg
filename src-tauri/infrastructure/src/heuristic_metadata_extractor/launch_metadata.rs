@@ -1,5 +1,7 @@
 use crate::windowsimpl::com::{batch_workers, read_wide_buffer, ComScope};
-use domain::scan::{CandidateKind, LaunchMetadata, LaunchMetadataReader, WorkCandidate};
+use domain::scan::{
+    CandidateKind, LaunchMetadata, LaunchMetadataReader, RegistrationScope, WorkCandidate,
+};
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -10,9 +12,7 @@ use std::{
 use windows::{
     core::{ComInterface, PCWSTR},
     Win32::{
-        Storage::FileSystem::{
-            GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, WIN32_FIND_DATAW,
-        },
+        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ},
         UI::Shell::{IShellLinkW, ShellLink},
     },
@@ -27,47 +27,55 @@ pub(super) struct WindowsLaunchMetadataReader {
 fn resolve_target(
     candidate: &WorkCandidate,
     reader: &mut ShortcutReader,
-    with_arguments: bool,
+    scope: Option<&RegistrationScope>,
 ) -> anyhow::Result<Option<(PathBuf, String)>> {
-    if !candidate.path.is_file() {
-        return Ok(None);
-    }
     let (target, arguments) = match candidate.kind {
         CandidateKind::Exe if extension_is(&candidate.path, "exe") => {
             (candidate.path.clone(), String::new())
         }
         CandidateKind::Shortcut if extension_is(&candidate.path, "lnk") => {
-            reader.read(&candidate.path, with_arguments)?
+            reader.read(&candidate.path, scope.is_none())?
         }
         _ => return Ok(None),
     };
-    if !extension_is(&target, "exe") || !target.is_absolute() || !is_pe_executable(&target)? {
+    if !extension_is(&target, "exe")
+        || !target.is_absolute()
+        || scope.is_some_and(|s| !s.needs_validation(&candidate.path, &target))
+        || !is_pe_executable(&target)?
+    {
         return Ok(None);
     }
     Ok(Some((target, arguments)))
 }
 
-fn resolve_chunk(candidates: &[WorkCandidate], output: &mut [Option<PathBuf>]) {
+fn resolve_chunk(
+    candidates: &[WorkCandidate],
+    output: &mut [Option<PathBuf>],
+    filter: &RegistrationScope,
+) {
     let mut reader = ShortcutReader::default();
     for (item, target) in candidates.iter().zip(output) {
-        *target = resolve_target(item, &mut reader, false)
+        *target = resolve_target(item, &mut reader, Some(filter))
             .ok()
             .flatten()
             .map(|(path, _)| path);
     }
 }
 
-fn resolve_targets(candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>> {
+fn resolve_targets(
+    candidates: &[WorkCandidate],
+    filter: &RegistrationScope,
+) -> Vec<Option<PathBuf>> {
     // 分割した出力領域に直接書き込み、起動先を解決できない場合も登録順を維持する。
     let mut targets = vec![None; candidates.len()];
     let threads = batch_workers(candidates.len());
     if threads == 1 {
-        resolve_chunk(candidates, &mut targets);
+        resolve_chunk(candidates, &mut targets, filter);
     } else {
         let size = candidates.len().div_ceil(threads);
         std::thread::scope(|scope| {
             for (chunk, output) in candidates.chunks(size).zip(targets.chunks_mut(size)) {
-                scope.spawn(move || resolve_chunk(chunk, output));
+                scope.spawn(move || resolve_chunk(chunk, output, filter));
             }
         });
     }
@@ -75,13 +83,17 @@ fn resolve_targets(candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>> {
 }
 
 impl LaunchMetadataReader for WindowsLaunchMetadataReader {
-    fn read_targets(&self, candidates: &[WorkCandidate]) -> Vec<Option<PathBuf>> {
-        resolve_targets(candidates)
+    fn read_targets(
+        &self,
+        candidates: &[WorkCandidate],
+        scope: &RegistrationScope,
+    ) -> Vec<Option<PathBuf>> {
+        resolve_targets(candidates, scope)
     }
 
     fn read(&self, candidate: &WorkCandidate) -> anyhow::Result<Option<LaunchMetadata>> {
         let Some((target, arguments)) =
-            resolve_target(candidate, &mut ShortcutReader::default(), true)?
+            resolve_target(candidate, &mut ShortcutReader::default(), None)?
         else {
             return Ok(None);
         };
@@ -145,7 +157,8 @@ impl ShortcutReader {
             let path = wide(&path.to_string_lossy());
             persist.Load(PCWSTR(path.as_ptr()), STGM_READ)?;
             self.buffer[0] = 0;
-            link.GetPath(&mut self.buffer, &mut WIN32_FIND_DATAW::default(), 0)?;
+            // リンク先のファイル属性は不要。照合に必要な本体だけを後で開く。
+            link.GetPath(&mut self.buffer, std::ptr::null_mut(), 0)?;
             let target = read_wide_buffer(&self.buffer)?;
             let arguments = if with_arguments {
                 self.buffer[0] = 0;

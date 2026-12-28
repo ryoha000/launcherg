@@ -13,6 +13,7 @@ export interface ScanProgressState {
   explore: {
     status: ScanTaskStatus
     discoveredCandidates: number
+    visitedFolders: number
     currentPath: string | null
     totalCandidates: number | null
   }
@@ -21,6 +22,12 @@ export interface ScanProgressState {
     judgedCount: number
     recognizedCount: number
     totalCandidates: number | null
+  }
+  registration: {
+    status: ScanTaskStatus
+    saving: boolean
+    processed: number
+    total: number
   }
   images: {
     status: ScanTaskStatus
@@ -36,6 +43,7 @@ function createInitialState(): ScanProgressState {
     explore: {
       status: 'idle',
       discoveredCandidates: 0,
+      visitedFolders: 0,
       currentPath: null,
       totalCandidates: null,
     },
@@ -44,6 +52,12 @@ function createInitialState(): ScanProgressState {
       judgedCount: 0,
       recognizedCount: 0,
       totalCandidates: null,
+    },
+    registration: {
+      status: 'idle',
+      saving: false,
+      processed: 0,
+      total: 0,
     },
     images: {
       status: 'idle',
@@ -132,6 +146,22 @@ export function useImportProgress() {
 
     // 各イベントの登録は独立している。進捗表示の失敗で作品の取り込みまで止めない。
     const registrations = await Promise.allSettled([
+      event.startListen('scanProgress', ({ phase, processed, total, message }) => {
+        switch (phase) {
+          case 'explore':
+            progress.explore.visitedFolders = processed
+            progress.explore.currentPath = message ?? null
+            break
+          case 'checking':
+          case 'saving':
+            progress.registration = { status: 'running', saving: phase === 'saving', processed, total }
+            break
+          case 'registered':
+            progress.registration = { status: 'done', saving: false, processed, total }
+            progress.images.status = 'running'
+            break
+        }
+      }),
       event.startListen('scanCandidateDiscovered', (payload: ScanCandidateDiscoveredPayload) => {
         progress.explore.status = 'running'
         progress.explore.discoveredCandidates = payload.count

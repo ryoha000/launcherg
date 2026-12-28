@@ -125,18 +125,89 @@ fn read_targets_リンク切れや不正ファイルを挟んでも前後の起�
         (text, CandidateKind::Exe, None),
         (link, CandidateKind::Shortcut, Some(target)),
     ];
-    let empty = reader.read_targets(&[]);
+    let scope = RegistrationScope::from_works(
+        &cases
+            .iter()
+            .map(|(path, kind, _)| {
+                domain::scan::ResolvedWork::new(
+                    WorkCandidate::new(path.clone(), kind.clone()),
+                    "作品".into(),
+                    1,
+                    1.0,
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    let empty = reader.read_targets(&[], &scope);
     let items: Vec<_> = cases
         .iter()
         .map(|(path, kind, _)| WorkCandidate::new(path.clone(), kind.clone()))
         .collect();
-    let actual = reader.read_targets(&items);
+    let actual = reader.read_targets(&items, &scope);
     assert!(empty.is_empty());
     assert_eq!(actual, cases.map(|(_, _, expected)| expected));
     assert_eq!(
         reader.read(&items[0]).unwrap().unwrap().arguments,
         "--argument"
     );
+}
+
+#[test]
+fn read_targets_今回の候補に関係する起動先だけを検証する() {
+    use crate::windowsimpl::shell_link::ShellLinkImpl;
+    use domain::windows::shell_link::{CreateShortcutRequest, ShellLink as _};
+    let dir = tempfile::tempdir().unwrap();
+    let target = std::env::current_exe().unwrap();
+    let link = dir.path().join("stored.lnk");
+    ShellLinkImpl::new()
+        .create_bulk(vec![CreateShortcutRequest {
+            target_path: target.display().to_string(),
+            dest_lnk_path: link.display().to_string(),
+            working_dir: None,
+            arguments: None,
+            icon_path: None,
+        }])
+        .unwrap();
+    let items = [
+        WorkCandidate::new(link.clone(), CandidateKind::Shortcut),
+        WorkCandidate::new(target.clone(), CandidateKind::Exe),
+    ];
+    let reader = WindowsLaunchMetadataReader::default();
+    let other = dir.path().join("other.exe");
+    for (source, root, launch, expected) in [
+        (
+            other.clone(),
+            dir.path().to_owned(),
+            other.clone(),
+            [false, false],
+        ),
+        (link, dir.path().to_owned(), other.clone(), [true, false]),
+        (
+            other.clone(),
+            target.parent().unwrap().to_owned(),
+            other.clone(),
+            [true, true],
+        ),
+        (
+            other.clone(),
+            dir.path().to_owned(),
+            target.clone(),
+            [true, true],
+        ),
+    ] {
+        let mut work = domain::scan::ResolvedWork::new(
+            WorkCandidate::new(other.clone(), CandidateKind::Exe),
+            "作品".into(),
+            1,
+            1.0,
+        );
+        work.observed_path = Some(source);
+        work.installation_root = Some(root);
+        work.launch_target = Some(launch);
+        let scope = RegistrationScope::from_works(&[work]);
+        let result = reader.read_targets(&items, &scope);
+        assert_eq!(result, expected.map(|valid| valid.then(|| target.clone())));
+    }
 }
 
 #[test]
@@ -171,9 +242,15 @@ fn bench_scan_登録済みの実行ファイルとショートカット各五百
     ShellLinkImpl::new().create_bulk(shortcuts).unwrap();
     eprintln!("scan_create_500={:?}", start.elapsed());
     let reader = WindowsLaunchMetadataReader::default();
+    let scope = RegistrationScope::from_works(&[domain::scan::ResolvedWork::new(
+        candidates[0].clone(),
+        "作品".into(),
+        1,
+        1.0,
+    )]);
     for _ in 0..5 {
         let start = std::time::Instant::now();
-        let targets = reader.read_targets(&candidates);
+        let targets = reader.read_targets(&candidates, &scope);
         eprintln!("scan_targets_1000={:?}", start.elapsed());
         assert_eq!(targets, expected);
     }
