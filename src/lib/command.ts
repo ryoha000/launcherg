@@ -61,10 +61,88 @@ export async function commandGetDefaultImportDirs() {
   return await invoke<string[]>('get_default_import_dirs', {})
 }
 
-export async function commandLaunchWork(isRunAsAdmin: boolean, workLnkId: number) {
-  return await invoke<number | null>('launch_work', {
+export interface LaunchHold {
+  message: string
+  canOffline?: boolean
+  conflict?: boolean
+  synced?: string
+}
+
+export interface TabletDownload {
+  id: string
+  state: string
+  message: string
+  received: number
+  total: number
+  speed: number
+}
+
+export interface TabletInstall {
+  id: string
+  links: number[]
+  available: boolean
+  bytes: number
+  syncGameId?: string
+  save?: { state: string, message?: string, synced?: string, revision?: string }
+}
+
+export interface TabletGame {
+  id: string
+  workId: string
+  title: string
+  syncGameId: string
+  played: number
+  save?: TabletInstall['save']
+}
+
+export type TabletOrder = 'download' | 'pause' | 'resume' | 'cancel'
+export type TabletAction = { op: 'start' | 'pair' | 'cancelPair' | 'revoke' | 'refresh' | 'openSettings' }
+  | { op: 'order', id: string, action: TabletOrder }
+
+export interface TabletStatus {
+  ok: boolean
+  installed?: boolean
+  paired: boolean
+  online: boolean
+  usb?: boolean
+  device?: string
+  cloud?: string
+  drive?: boolean
+  seen?: number
+  count?: number
+  total?: number
+  revision?: string
+  historyRevision?: number
+  error?: string
+  orders: { id: string, action: TabletOrder }[]
+  titles: Record<string, string>
+  items: TabletInstall[]
+  onDevice?: TabletGame[]
+  report?: {
+    route: string
+    installed: string[]
+    localOnly?: { title: string, syncGameId?: string }[]
+    free: number
+    downloads: TabletDownload[]
+    autoSync?: boolean
+    revisions?: Record<string, string>
+    pending?: string[]
+    conflicts?: string[]
+  }
+}
+
+export function commandTabletStatus(work?: string) {
+  return invoke<TabletStatus>('tablet_link', { action: { op: 'status', work } })
+}
+export function commandTabletAction(action: TabletAction) {
+  return invoke<{ ok: boolean, image?: string, expires?: number }>('tablet_link', { action })
+}
+
+export async function commandLaunchWork(isRunAsAdmin: boolean, workLnkId: number, offline = false) {
+  return await invoke<{ pid: number | null, hold: LaunchHold | null }>('launch_work', {
     isRunAsAdmin,
     workLnkId,
+    offline,
   })
 }
 

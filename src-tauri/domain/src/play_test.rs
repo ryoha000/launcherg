@@ -2,6 +2,31 @@ use super::*;
 use Focus::*;
 
 #[test]
+fn recorded_端末での中断と日付の境界を扱う() {
+    let t = Local
+        .with_ymd_and_hms(2026, 1, 2, 0, 0, 0)
+        .unwrap()
+        .timestamp();
+    for (intervals, expected) in [
+        (vec![(t - 10, t + 19)], Some(vec![])),
+        (vec![(t - 10, t + 20)], Some(vec![10, 20])),
+        (vec![(t - 50, t - 10), (t + 30, t + 40)], Some(vec![40, 10])),
+        (vec![(t - 10, t + 30), (t + 20, t + 60)], None),
+        (vec![(t, t + 301)], None),
+        (vec![(t + 10, t)], None),
+    ] {
+        let result = PlayClock::recorded(intervals, t).map(|clock| {
+            clock
+                .days()
+                .into_iter()
+                .map(|d| d.seconds)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(result, expected);
+    }
+}
+
+#[test]
 fn observe_離席とスリープと短い起動を区別する() {
     struct Case {
         samples: Vec<(i64, Focus)>,

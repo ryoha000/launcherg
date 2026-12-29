@@ -4,6 +4,7 @@
   import { goto } from '@mateothegreat/svelte5-router'
   import { get } from 'svelte/store'
   import ImportManually from '@/components/Sidebar/ImportManually.svelte'
+  import TabletAction from '@/components/Tablet/TabletAction.svelte'
   import APopover from '@/components/UI/APopover.svelte'
   import ButtonIcon from '@/components/UI/ButtonIcon.svelte'
   import DeleteElement from '@/components/Work/DeleteElement.svelte'
@@ -108,6 +109,11 @@
       </APopover>
     </div>
   </div>
+  {#if lnkPath}
+    {#key id}
+      <TabletAction workId={id} linkId={$workLnkQuery.data?.[0]?.[0]} />
+    {/key}
+  {/if}
 </div>
 <ImportManually
   bind:isOpen={isOpenImportManually}

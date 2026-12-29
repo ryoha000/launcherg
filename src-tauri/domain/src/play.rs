@@ -25,6 +25,24 @@ pub struct PlayDay {
 }
 
 impl PlayClock {
+    /// Android reports foreground intervals in Unix seconds. Apply the same
+    /// minimum duration and day boundary rules as the Windows tracker.
+    pub fn recorded(intervals: Vec<(i64, i64)>, now: i64) -> Option<Self> {
+        if intervals.is_empty() || intervals.len() > 2048 {
+            return None;
+        }
+        let mut clock = Self::default();
+        let mut previous = 1_000_000_000;
+        for (start, end) in intervals {
+            if start < previous || end <= start || end > now + 300 || end - start > 7 * 86400 {
+                return None;
+            }
+            clock.add(start, end);
+            previous = end;
+        }
+        Some(clock)
+    }
+
     // 呼び出し間隔が開いた場合はスリープや時計変更をまたいで補完しない。
     pub fn observe(&mut self, now: i64, focus: Focus, interrupted: bool) {
         let Some((prev, old)) = self.last.replace((now, focus)) else {

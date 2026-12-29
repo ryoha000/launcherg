@@ -3,6 +3,7 @@ use tauri::State;
 
 use crate::interface::error::CommandError;
 use crate::interface::models::all_game_cache::AllGameCacheOne;
+use crate::interface::models::tablet::LaunchWorkVm;
 use crate::interface::models::work_path_input::WorkPathInput;
 use crate::interface::module::{Modules, ModulesExt};
 use domain::service::image_queue_drain::ImageQueueDrainService;
@@ -84,19 +85,30 @@ pub async fn launch_work(
     modules: State<'_, Arc<Modules>>,
     is_run_as_admin: bool,
     work_lnk_id: i32,
-) -> anyhow::Result<Option<u32>, CommandError> {
+    offline: Option<bool>,
+) -> anyhow::Result<LaunchWorkVm, CommandError> {
+    if let Some(hold) = infrastructure::tablet::before(work_lnk_id, offline.unwrap_or(false)).await
+    {
+        return Ok(LaunchWorkVm {
+            pid: None,
+            hold: Some(hold),
+        });
+    }
     let tracking = infrastructure::play::prepare();
     let launch = modules
         .work_use_case()
         .launch_work(is_run_as_admin, work_lnk_id)
-        .await?;
+        .await;
+    let pid = launch.as_ref().ok().and_then(|result| result.pid);
+    infrastructure::tablet::launched(work_lnk_id, pid).await;
+    let launch = launch?;
     let pid = launch.pid;
     if let Some(start) = tracking {
         if let Err(err) = infrastructure::play::enqueue(start, launch) {
             log::warn!("ゲームの起動は成功しましたが、プレイ時間を記録できません: {err}");
         }
     }
-    Ok(pid)
+    Ok(LaunchWorkVm { pid, hold: None })
 }
 
 #[tauri::command]

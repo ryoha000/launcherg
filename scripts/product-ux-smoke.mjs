@@ -58,7 +58,16 @@ const bootstrap = String.raw`
       };
       case 'get_work_original_image': return f.originalImage?.() ?? null;
       case 'get_work_details_by_work_id': return structuredClone(f.works.find(w => w.id === args.workId));
-      case 'launch_work': return f.launchFailed ? null : 123;
+      case 'launch_work':
+        return { pid: f.launchFailed || (f.hold && !args.offline) ? null : 123, hold: args.offline ? null : f.hold };
+      case 'tablet_link': {
+        const a = args.action;
+        if (!f.tablet) return { ok: false, paired: false, installed: false, items: [], orders: [], titles: {} };
+        if (a.op === 'status') return structuredClone(f.tablet);
+        if (a.op === 'pair') return { ok: true, image: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9gE7cAAAAASUVORK5CYII=', expires: Date.now() + 180000 };
+        if (a.op === 'order') f.tablet.orders = [{ id: a.id, action: a.action }];
+        return { ok: true };
+      }
       case 'list_work_lnks': return f.ready ? [[1, 'C:\\Games\\game.lnk']] : [];
       case 'get_work_paths': return { lnks: [] };
       case 'get_nearest_key_and_distance': return ['', 0];
@@ -507,6 +516,53 @@ try {
   await page.locator('button[aria-label="起動オプション"]').click()
   await page.getByRole('button', { name: '現在のユーザーで起動', exact: true }).waitFor()
   await page.getByRole('button', { name: '起動オプションを閉じる', exact: true }).click()
+  const updateTablet = data => page.evaluate(async (value) => {
+    const { queryClient } = await import('/src/lib/data/queryClient.ts')
+    window.fixture.tablet = value === null ? null : { ...window.fixture.tablet, ...value }
+    await queryClient.invalidateQueries({ queryKey: ['tablet'] })
+  }, data)
+  await updateTablet({
+    ok: true, paired: false, online: false, drive: true, cloud: 'online', orders: [], count: 1, total: 1,
+    items: [{ id: 'game-1', links: [1], available: true, bytes: 4509715661, syncGameId: 'same-install' }],
+    titles: { 'game-1': 'テストゲーム' },
+  })
+  await page.locator('.tablet-line').getByRole('button', { name: 'タブレットを追加' }).click()
+  await page.getByRole('img', { name: 'この PC と連携するための QR コード' }).waitFor()
+  await updateTablet({ paired: true, device: 'テスト用のタブレット' })
+  await page.getByRole('heading', { name: 'テスト用のタブレット' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'タブレットに入れる', exact: true }).click()
+  await page.getByRole('button', { name: '転送予約済み', exact: true }).click()
+  const download = { id: 'game-1', received: 1024 ** 3, total: 2 * 1024 ** 3, speed: 8 * 1024 ** 2, state: 'receiving', message: 'ダウンロード中' }
+  await updateTablet({ online: true, orders: [], report: { route: 'usb', free: 4 * 1024 ** 3, installed: [], downloads: [download] } })
+  await page.getByText('USB 接続', { exact: true }).waitFor()
+  await page.getByText(/残り約3分/).waitFor()
+  await page.screenshot({ animations: 'disabled', path: output + '/08-tablet-center.png' })
+  await page.getByRole('button', { name: '一時停止', exact: true }).click()
+  await page.getByText('一時停止待ち', { exact: true }).waitFor()
+  await updateTablet({
+    orders: [],
+    onDevice: [{ id: 'game-1', workId: '1', title: 'テストゲーム', played: 1, syncGameId: 'same-install' }],
+    report: { route: 'lan', free: 3 * 1024 ** 3, installed: ['same-install'], downloads: [], autoSync: true, pending: ['same-install'], localOnly: [{ title: 'タブレット専用作品' }] },
+  })
+  await page.getByText('タブレットにある作品 · 2').click()
+  await page.locator('.installed').getByText('PC 未連携').waitFor()
+  await page.locator('.installed').getByText('タブレットからの送信待ち').waitFor()
+  await page.getByText('タブレットから 1 件のセーブの送信を待っています。').waitFor()
+  await page.screenshot({ animations: 'disabled', path: output + '/09-tablet-collection.png' })
+  await page.keyboard.press('Escape')
+  await page.getByRole('heading', { name: 'テスト用のタブレット' }).waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'タブレットにあり', exact: true }).waitFor()
+  await page.evaluate(() => { window.fixture.hold = { message: 'タブレットでプレイ中です。' } })
+  await page.getByRole('button', { name: 'プレイ', exact: true }).click()
+  await page.getByRole('heading', { name: 'タブレットでプレイ中です。' }).waitFor()
+  assert.equal(await page.getByText('この PC のセーブで遊ぶ').count(), 0)
+  await page.evaluate(() => { window.fixture.hold = { message: '送信の完了を確認できません。', canOffline: true } })
+  await page.getByRole('button', { name: '再確認', exact: true }).click()
+  await page.getByRole('button', { name: 'この PC のセーブで遊ぶ', exact: true }).click()
+  await page.waitForFunction(() => window.fixture.calls.some(call => call.command === 'launch_work' && call.args.offline))
+  await page.evaluate(() => { window.fixture.hold = null })
+  await updateTablet(null)
   await help.click()
   await page.getByRole('button', { name: 'インストール状況と履歴', exact: true }).click()
   await center.getByRole('heading', { name: 'インストール履歴' }).waitFor()
@@ -930,6 +986,7 @@ try {
   console.log('PASS: 記録オフの日も保存済みの感想を日付別に表示し、過去の投稿日へ移動できる')
   await cdp.detach()
   assert.deepEqual(errors, [])
+  console.log('PASS タブレットの初回登録、作品の予約、進捗、端末内一覧、未送信セーブ、二重起動とオフライン起動')
   console.log('PASS: プレイ記録の初期オフ、設定連動、期間と日付、作品別集計と詳細、タブ復元')
   console.log('PASS: ホームの表示件数、表紙の縦横比、直接起動、絞り込み、並び替えとスクロール復元')
   console.log('PASS: empty library → unified add → one shared extension setup → both stores; install destination → waiting → progress → failure/retry → playable; implemented settings only; all tab icons rendered with sufficient contrast')

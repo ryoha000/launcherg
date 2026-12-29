@@ -1,4 +1,8 @@
 export const queryKeys = {
+  tablet: {
+    all: () => ['tablet'] as const,
+    status: (work?: string) => ['tablet', 'status', work ?? ''] as const,
+  },
   ratings: (username: string) => ['ratings', username] as const,
   recommendationCatalog: () => ['recommendationCatalog'] as const,
   catalogCover: (id: number) => ['catalogCover', id] as const,

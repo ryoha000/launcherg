@@ -11,6 +11,7 @@ pub mod play;
 pub mod pubsubimpl;
 pub mod save_path_resolver;
 pub mod sqliterepository;
+pub mod tablet;
 #[cfg(test)]
 mod test_support;
 pub mod thumbnail;

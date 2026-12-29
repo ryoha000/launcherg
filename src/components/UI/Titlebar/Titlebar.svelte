@@ -1,6 +1,7 @@
 <script lang='ts'>
   import { onMount } from 'svelte'
   import InstallationCenter from '@/components/InstallationCenter.svelte'
+  import TabletCenter from '@/components/Tablet/TabletCenter.svelte'
   import ControlButton from '@/components/UI/Titlebar/ControlButton.svelte'
   import Close from '@/components/UI/Titlebar/Icons/Close.svelte'
   import Maximize from '@/components/UI/Titlebar/Icons/Maximize.svelte'
@@ -30,6 +31,7 @@
   <div data-tauri-drag-region class='h-full'></div>
   <div class='ml-auto h-full flex items-center'>
     <InstallationCenter />
+    <TabletCenter />
     <button class='tool' title='マイベスト' aria-label='マイベスト' onclick={() => navigateToTab(bestPath)}>
       <span class='i-material-symbols-trophy-outline-rounded h-5 w-5' aria-hidden='true'></span>
     </button>

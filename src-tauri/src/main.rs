@@ -196,6 +196,7 @@ fn main() {
             commands::works::list_work_lnks,
             commands::works::get_work_paths,
             commands::works::launch_work,
+            commands::tablet::tablet_link,
             commands::works::delete_work,
             commands::works::register_work_from_path,
             commands::works::update_work_catalog,

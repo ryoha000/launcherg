@@ -218,6 +218,11 @@ tasks:
     platforms: [windows]
     cmds:
       - pwsh.exe -NoProfile -File scripts/install-local.ps1 {{.CLI_ARGS}}
+  install:user:
+    description: 管理者権限を使わず現在のユーザー用に Launcherg を更新
+    platforms: [windows]
+    cmds:
+      - pwsh.exe -NoProfile -File scripts/install-user.ps1 {{.CLI_ARGS}}
   format:rust:
     dir: src-tauri
     cmds:

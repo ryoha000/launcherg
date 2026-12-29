@@ -8,6 +8,7 @@ import { queryKeys } from '@/lib/data/queryKeys'
 import { showErrorToast } from '@/lib/toast'
 import { createLocalStorageWritable } from '@/lib/utils'
 import { startProcessMap } from '@/store/startProcessMap'
+import { resolveLaunchHold } from '@/store/tablet'
 import { workList } from './workList'
 
 function workLnkOptions(workId: string) {
@@ -51,12 +52,23 @@ export function useLaunchWorkMutation() {
       if (!link)
         throw new Error('起動可能なショートカットが登録されていません')
 
-      const pid = await commandLaunchWork(getAdminSettings()[workId] ?? false, link[0])
-      if (!pid)
-        throw new Error('ゲームを起動できませんでした')
-      return pid
+      let offline = false
+      for (;;) {
+        const { pid, hold } = await commandLaunchWork(getAdminSettings()[workId] ?? false, link[0], offline)
+        if (!hold) {
+          if (!pid)
+            throw new Error('ゲームを起動できませんでした')
+          return pid
+        }
+        const choice = await resolveLaunchHold(hold)
+        if (choice === 'cancel')
+          return null
+        offline = choice === 'offline'
+      }
     },
     onSuccess(pid, { workId }) {
+      if (!pid)
+        return
       void queryClient.invalidateQueries({ queryKey: queryKeys.playRecords.all() })
       startProcessMap.update(processes => ({ ...processes, [workId]: pid }))
       const now = new Date()

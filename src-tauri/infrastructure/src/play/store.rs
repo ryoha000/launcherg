@@ -237,13 +237,59 @@ pub(super) async fn load(
         .collect()
 }
 
+#[derive(serde::Deserialize)]
+struct TabletSession {
+    token: String,
+    id: String,
+    session: String,
+    intervals: Vec<(i64, i64)>,
+}
+
+async fn import_tablet(conn: &mut SqliteConnection, inbox: &Path) -> Result<()> {
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = SERIAL.lock().await;
+    for file in std::fs::read_dir(inbox)?.flatten() {
+        let path = file.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json")
+            || !file.file_type()?.is_file()
+            || file.metadata()?.len() > 256 * 1024
+        {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_slice::<TabletSession>(&std::fs::read(&path)?) else {
+            continue;
+        };
+        if uuid::Uuid::parse_str(&entry.session).is_err()
+            || path.file_stem().and_then(|s| s.to_str()) != Some(&entry.session)
+        {
+            continue;
+        }
+        if super::generation().as_ref() == Some(&entry.token) {
+            if let Some(clock) =
+                domain::play::PlayClock::recorded(entry.intervals, Local::now().timestamp())
+            {
+                let session = format!("tablet-{}", entry.session);
+                save(conn, &entry.id, &session, &clock.days(), false).await?;
+            }
+        }
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 pub async fn records(work: Option<String>) -> Result<Vec<PlayRecord>> {
     static IMPORT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
     let folder = std::path::PathBuf::from(DirsSavePathResolver.root_dir()).join("play-histories");
-    if !folder.exists() && !root().join("records.sqlite3").exists() {
+    let inbox = root().join("tablet");
+    if !folder.exists() && !root().join("records.sqlite3").exists() && !inbox.exists() {
         return Ok(vec![]);
     }
     let mut conn = connect().await?;
+    if inbox.is_dir() {
+        if let Err(err) = import_tablet(&mut conn, &inbox).await {
+            log::warn!("タブレットのプレイ時間の取り込みを保留しました: {err}");
+        }
+    }
     IMPORT
         .get_or_init(|| async {
             if let Ok(files) = std::fs::read_dir(folder) {

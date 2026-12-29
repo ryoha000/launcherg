@@ -170,7 +170,8 @@
     <Button
       appendClass='rounded-r-0'
       leftIcon='i-material-symbols-power-rounded'
-      text='プレイ'
+      text={$launch.isPending ? '起動準備中…' : 'プレイ'}
+      disabled={$launch.isPending}
       variant='success'
       onclick={() => start('default')}
     />

@@ -15,7 +15,7 @@ serde_json = { workspace = true }
 derive-new = { workspace = true }
 chrono = { workspace = true }
 rayon = "1.10"
-tokio = { workspace = true }
+tokio = { workspace = true, features = [ "io-util" ] }
 tokio-util = { workspace = true }
 sqlx = { workspace = true }
 refinery = { workspace = true }

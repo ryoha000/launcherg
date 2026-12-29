@@ -10,6 +10,7 @@ pub mod notification;
 pub mod play;
 pub mod scan;
 pub mod storage_paths;
+pub mod tablet;
 pub mod utils;
 pub mod work_details;
 pub mod works;
