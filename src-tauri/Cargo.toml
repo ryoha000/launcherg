@@ -176,6 +176,7 @@ tauri-plugin-updater = "~2.12"
 tauri-plugin-window-state = "2"
 
 [dev-dependencies]
+tauri = { workspace = true, features = ["test"] }
 tokio-test = "0.4"
 mockall = "0.11"
 tempfile = "3.8"

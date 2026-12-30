@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod interface;
+mod logging;
 pub mod domain {
     pub use ::domain::*;
 }
@@ -68,6 +69,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            logging::record_lifecycle("start");
             // folder の中身を移動して folder を削除する
             // C:\Users\ryoha\AppData\Roaming\launcherg -> C:\Users\ryoha\AppData\Roaming\ryoha.moe\launcherg
 
@@ -140,12 +142,9 @@ fn main() {
             Ok(())
         })
         .plugin(
-            tauri_plugin_log::Builder::new()
-                .targets([
-                    Target::new(TargetKind::Stdout),
-                    Target::new(TargetKind::LogDir { file_name: None }),
-                    Target::new(TargetKind::Webview),
-                ])
+            logging::file_logs(|file_name| TargetKind::LogDir { file_name })
+                .target(Target::new(TargetKind::Stdout))
+                .target(Target::new(TargetKind::Webview))
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
@@ -204,6 +203,11 @@ fn main() {
             commands::works::process_pending_exe_links,
             commands::image_queue::get_image_save_queue,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                logging::record_lifecycle("exit");
+            }
+        });
 }

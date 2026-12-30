@@ -10,10 +10,11 @@ Launcherg の起動中は、ペアリング済みの PC 版 Ergroid の連携サ
 
 停止の原因を調べるには、次のローカルログを同じプロセス ID（`pid`）で照合します。Launcherg の時刻は UTC、Ergroid の時刻は PC の現地時間です。
 
-- `%LOCALAPPDATA%\ryoha.moe\logs\Launcherg.log` の `tablet:` 行に、監視対象、終了コード、再起動の試行と結果が残ります。
+- `%LOCALAPPDATA%\ryoha.moe\logs\tablet-watchdog.log` に、Launcherg の起動・終了（`launcher_pid`）、監視対象（`pid`）、検出した終了コード、再起動の試行と結果が残ります。同じ内容は通常ログ `Launcherg.log` の `tablet:` 行でも確認できます。
+- Launcherg は起動時に各ログのサイズを個別に確認します。256 KiB を超えたファイルは日時付きで退避し、それぞれ現行分と過去 4 ファイルを残します。直前の記録が見当たらない場合は同じフォルダーの `tablet-watchdog_*.log` も確認してください。更新前の監視記録は `Launcherg_*.log` にも残ります。
 - 診断ログ対応版の PC 版 Ergroid は `%LOCALAPPDATA%\Ergroid\link\agent.log` に、起動、終了要求の経路、正常終了、未処理例外の種類と呼び出し履歴を記録します。直前のログは `agent.log.old` です。
 
-外部から強制終了された場合など、サービス自身がログを書けないときは、Launcherg 側の終了コードと同時刻の Windows イベントログを確認してください。終了コードだけでは終了させたアプリを特定できないことがあります。
+サービス自身がログを書けないときは、Launcherg 側の終了コードと同時刻の Windows イベントログを確認してください。Launcherg も同時に強制終了した場合や監視していない間の停止は、終了コードが残らないことがあります。終了コードだけでは終了させたアプリを特定できないことがあります。
 
 ## Development
 
