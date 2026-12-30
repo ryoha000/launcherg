@@ -26,7 +26,6 @@
   let revoke = $state(false)
   let opening = $state(false)
   let lastRevision = ''
-  let restarted = false
   let offered = false
   const seconds = $derived(Math.max(0, Math.ceil((expiry - now) / 1000)))
 
@@ -92,10 +91,6 @@
       if (lastRevision && lastRevision !== revision)
         untrack(refreshTabletEdits)
       lastRevision = revision
-    }
-    if (pc?.installed && !pc.ok && pc.paired && !restarted) {
-      restarted = true
-      untrack(() => $action.mutate({ op: 'start' }))
     }
     if (pc?.paired) {
       code = ''

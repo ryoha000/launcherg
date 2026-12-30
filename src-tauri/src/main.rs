@@ -115,6 +115,7 @@ fn main() {
                 Err(err) => log::error!("browser integration task failed: {err}"),
             }
             app.manage(modules.clone());
+            tauri::async_runtime::spawn(infrastructure::tablet::watch_agent());
 
             if let Err(err) =
                 infrastructure::app_signal_router::interprocess::listener::spawn_listener(Arc::new(

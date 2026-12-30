@@ -34,6 +34,7 @@ ico = { workspace = true }
 axum = { workspace = true }
 windows = { workspace = true, features = [
   "Win32_Graphics_Imaging",
+  "Win32_System_Pipes",
   "Win32_System_StationsAndDesktops",
   "Win32_System_Diagnostics_ToolHelp"
 ] }

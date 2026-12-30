@@ -10,6 +10,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::ClientOptions;
 use tokio::time::{sleep, timeout};
 
+mod watchdog;
+pub use watchdog::watch_agent;
+
 const PIPE: &str = r"\\.\pipe\Ergroid.Link.v1";
 const MAX_REPLY: u64 = 2 * 1024 * 1024;
 
@@ -45,11 +48,27 @@ pub fn open_settings() -> Result<()> {
 }
 
 pub async fn start() -> Result<()> {
+    ensure_started(false).await
+}
+
+async fn ensure_started(automatic: bool) -> Result<()> {
+    // Launch checks, manual starts and the background watcher can race.
+    static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = START.lock().await;
+    if automatic && !paired() {
+        return Ok(());
+    }
     if !installed() {
         bail!("PC 版 Ergroid の連携サービスをインストールしてください")
     }
+    match request(json!({"op":"status"}), 2).await {
+        Ok(reply) if reply["ok"] == true => return Ok(()),
+        Err(e) if watchdog::missing(&e) => {}
+        Err(e) => return Err(e.context("連携サービスの状態を確認できませんでした")),
+        Ok(_) => bail!("連携サービスの状態を確認できませんでした"),
+    }
     let base = home()?.join("app");
-    Command::new(base.join("ergroid-sync-agent.exe"))
+    let mut child = Command::new(base.join("ergroid-sync-agent.exe"))
         .current_dir(base)
         .creation_flags(0x08000000) // CREATE_NO_WINDOW
         .stdin(Stdio::null())
@@ -57,13 +76,29 @@ pub async fn start() -> Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .context("連携サービスを起動できませんでした")?;
-    for _ in 0..30 {
-        sleep(Duration::from_millis(100)).await;
-        if request(json!({"op":"status"}), 2).await.is_ok() {
-            return Ok(());
+    let pid = child.id();
+    log::info!("tablet: starting agent pid={pid} automatic={automatic}");
+    timeout(Duration::from_secs(6), async {
+        loop {
+            sleep(Duration::from_millis(100)).await;
+            match request(json!({"op":"status"}), 2).await {
+                Ok(reply) if reply["ok"] == true => {
+                    log::info!("tablet: agent ready after start pid={pid}");
+                    return Ok(());
+                }
+                Err(e) if watchdog::missing(&e) => {
+                    if let Some(status) = child.try_wait()? {
+                        log::warn!("tablet: agent exited during startup pid={pid} {status}");
+                        bail!("連携サービスが起動中に終了しました ({status})");
+                    }
+                }
+                Err(e) => return Err(e.context("連携サービスの起動確認に失敗しました")),
+                Ok(_) => bail!("連携サービスの起動確認に失敗しました"),
+            }
         }
-    }
-    bail!("連携サービスを開始できませんでした。PC 版 Ergroid を更新してください")
+    })
+    .await
+    .context("連携サービスの起動がタイムアウトしました")?
 }
 
 async fn exchange(body: Value) -> Result<Value> {
